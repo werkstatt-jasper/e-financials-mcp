@@ -33,6 +33,12 @@ describe("buildAllPrompts", () => {
     expect(messages[0].content.text).toContain("User focus");
   });
 
+  it("points hosts at the advisory tax_rules resource", () => {
+    const { messages } = promptsRender({});
+    expect(messages[0].content.text).toContain("efinancials://tax_rules");
+    expect(messages[0].content.text).toContain("advisory");
+  });
+
   it("ignores a non-string focus value", () => {
     const { messages } = buildAllPrompts()["getting-started"].render({ focus: 12 });
     expect(messages[0].content.text).not.toContain("User focus");
