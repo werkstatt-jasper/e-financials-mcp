@@ -14,17 +14,27 @@ export function createMockClient(): EFinancialsClient {
 }
 
 /**
- * RIK transaction lists as the live API returns them: every row has type "C",
- * and the `type` filter (any letter) returns only the rows stored as incoming.
+ * RIK transaction lists as the API returns them since 17.12.2026: incoming rows
+ * have type "D" and outgoing rows type "C". The `type` filter returns the
+ * incoming rows for "D" and the outgoing rows for "C".
  */
 export function transactionLists<T extends { id: number }>(
   rows: readonly T[],
   incomingIds: readonly number[],
-): (params?: Record<string, unknown>) => Array<T & { type: "C" }> {
+): (params?: Record<string, unknown>) => Array<T & { type: "C" | "D" }> {
   const incoming = new Set(incomingIds);
   return (params) => {
-    const listed = rows.map((row) => ({ ...row, type: "C" as const }));
-    return params?.type === undefined ? listed : listed.filter((row) => incoming.has(row.id));
+    const listed = rows.map((row) => ({
+      ...row,
+      type: incoming.has(row.id) ? ("D" as const) : ("C" as const),
+    }));
+    if (params?.type === "D") {
+      return listed.filter((row) => incoming.has(row.id));
+    }
+    if (params?.type === "C") {
+      return listed.filter((row) => !incoming.has(row.id));
+    }
+    return listed;
   };
 }
 

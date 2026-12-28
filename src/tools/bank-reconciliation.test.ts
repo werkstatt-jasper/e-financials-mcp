@@ -29,8 +29,9 @@ function projectTx(overrides: Record<string, unknown> = {}) {
 }
 
 /**
- * Fixture rows carry the letter RIK stored them with (D = incoming payment, as written).
- * Like RIK, the list returns C for every row and only the type filter shows the incoming ones.
+ * Fixture rows carry the letter RIK stored them with (D = incoming payment, C = outgoing).
+ * Like RIK since 17.12.2026, the list returns that letter, and the type filter selects
+ * the rows stored with the requested letter.
  */
 function storedLetterClient(client: EFinancialsClient): EFinancialsClient {
   return {
@@ -39,9 +40,7 @@ function storedLetterClient(client: EFinancialsClient): EFinancialsClient {
       const result = await client.getAllPages(path, params);
       if (path !== "/v1/transactions") return result;
       const rows = result as Array<{ type?: string }>;
-      return (params?.type === undefined ? rows : rows.filter((row) => row.type === "D")).map(
-        (row) => ({ ...row, type: "C" }),
-      );
+      return params?.type === undefined ? rows : rows.filter((row) => row.type === params.type);
     },
   } as EFinancialsClient;
 }

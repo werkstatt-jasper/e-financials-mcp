@@ -12,9 +12,10 @@ const outgoingBody = {
 };
 
 /**
- * Each check answers one stored-direction lookup, which lists the day twice.
+ * Each fallback check answers one stored-direction lookup, which lists the day twice.
  * A number array is the ids stored as incoming; the created id is in the unfiltered list.
  * "missing" means the created id is in neither list. An Error fails the lookup.
+ * The fallback only runs when the read-back row has no usable `type`.
  */
 function incomingChecks(
   client: EFinancialsClient,
@@ -50,7 +51,6 @@ describe("createVerifiedTransaction", () => {
       id: 5,
       messages: ["Outgoing payment has been saved."],
     } as never);
-    incomingChecks(client, 5, [4]);
     vi.mocked(client.get).mockResolvedValue({
       id: 5,
       type: "C",
@@ -64,15 +64,8 @@ describe("createVerifiedTransaction", () => {
       "/v1/transactions",
       expect.objectContaining({ type: "C" }),
     );
-    expect(client.getAllPages).toHaveBeenCalledWith("/v1/transactions", {
-      start_date: "2026-10-01",
-      end_date: "2026-10-01",
-    });
-    expect(client.getAllPages).toHaveBeenCalledWith("/v1/transactions", {
-      start_date: "2026-10-01",
-      end_date: "2026-10-01",
-      type: "D",
-    });
+    expect(client.get).toHaveBeenCalledWith("/v1/transactions/5");
+    expect(client.getAllPages).not.toHaveBeenCalled();
     expect(client.patch).not.toHaveBeenCalled();
     expect(client.delete).not.toHaveBeenCalled();
     expect(created).toEqual({
@@ -91,8 +84,7 @@ describe("createVerifiedTransaction", () => {
       created_object_id: 6,
       response_message: "Incoming payment has been saved.",
     } as never);
-    incomingChecks(client, 6, [6]);
-    vi.mocked(client.get).mockResolvedValue({ id: 6, type: "C", status: "PROJECT" } as never);
+    vi.mocked(client.get).mockResolvedValue({ id: 6, type: "D", status: "PROJECT" } as never);
 
     const created = await createVerifiedTransaction(client, { ...outgoingBody, type: "C" });
 
@@ -109,11 +101,12 @@ describe("createVerifiedTransaction", () => {
       id: 7,
       messages: ["Incoming payment has been saved."],
     } as never);
-    incomingChecks(client, 7, [7], []);
+    vi.mocked(client.get)
+      .mockResolvedValueOnce({ id: 7, type: "D", status: "PROJECT" } as never)
+      .mockResolvedValue({ id: 7, type: "C", status: "PROJECT" } as never);
     vi.mocked(client.patch).mockResolvedValue({
       messages: ["Outgoing payment has been saved."],
     } as never);
-    vi.mocked(client.get).mockResolvedValue({ id: 7, type: "C", status: "PROJECT" } as never);
 
     const created = await createVerifiedTransaction(client, outgoingBody);
 
@@ -127,7 +120,7 @@ describe("createVerifiedTransaction", () => {
     const client = createMockClient();
     vi.mocked(client.post).mockResolvedValue({ id: 8, messages: ["Saved."] } as never);
     incomingChecks(client, 8, new Error("HTTP 503"));
-    vi.mocked(client.get).mockResolvedValue({ id: 8, type: "C", status: "PROJECT" } as never);
+    vi.mocked(client.get).mockResolvedValue({ id: 8, status: "PROJECT" } as never);
 
     const created = await createVerifiedTransaction(client, outgoingBody);
 
@@ -139,9 +132,11 @@ describe("createVerifiedTransaction", () => {
   it("keeps the draft unconfirmed when the check after the PATCH fails", async () => {
     const client = createMockClient();
     vi.mocked(client.post).mockResolvedValue({ id: 8 } as never);
-    incomingChecks(client, 8, [8], new Error("HTTP 503"));
+    incomingChecks(client, 8, new Error("HTTP 503"));
     vi.mocked(client.patch).mockResolvedValue({ messages: [] } as never);
-    vi.mocked(client.get).mockResolvedValue({ id: 8, type: "C", status: "PROJECT" } as never);
+    vi.mocked(client.get)
+      .mockResolvedValueOnce({ id: 8, type: "D", status: "PROJECT" } as never)
+      .mockResolvedValue({ id: 8, status: "PROJECT" } as never);
 
     const created = await createVerifiedTransaction(client, outgoingBody);
 
@@ -155,7 +150,7 @@ describe("createVerifiedTransaction", () => {
       id: 8,
       messages: ["Incoming payment has been saved."],
     } as never);
-    incomingChecks(client, 8, [8], [8]);
+    vi.mocked(client.get).mockResolvedValue({ id: 8, type: "D", status: "PROJECT" } as never);
     vi.mocked(client.patch).mockResolvedValue({
       messages: ["Incoming payment has been saved."],
     } as never);
@@ -170,7 +165,7 @@ describe("createVerifiedTransaction", () => {
   it("includes a delete failure after the PATCH did not help", async () => {
     const client = createMockClient();
     vi.mocked(client.post).mockResolvedValue({ id: 8 } as never);
-    incomingChecks(client, 8, [8], [8]);
+    vi.mocked(client.get).mockResolvedValue({ id: 8, type: "D", status: "PROJECT" } as never);
     vi.mocked(client.patch).mockResolvedValue({} as never);
     vi.mocked(client.delete).mockRejectedValue(new Error("gone"));
 
@@ -182,7 +177,7 @@ describe("createVerifiedTransaction", () => {
   it("deletes the draft when the correcting PATCH throws", async () => {
     const client = createMockClient();
     vi.mocked(client.post).mockResolvedValue({ id: 8 } as never);
-    incomingChecks(client, 8, [8]);
+    vi.mocked(client.get).mockResolvedValue({ id: 8, type: "D", status: "PROJECT" } as never);
     vi.mocked(client.patch).mockRejectedValue("patch-string");
     vi.mocked(client.delete).mockResolvedValue({} as never);
 
@@ -194,7 +189,7 @@ describe("createVerifiedTransaction", () => {
   it("reports both failures when the PATCH and the delete throw", async () => {
     const client = createMockClient();
     vi.mocked(client.post).mockResolvedValue({ id: 8 } as never);
-    incomingChecks(client, 8, [8]);
+    vi.mocked(client.get).mockResolvedValue({ id: 8, type: "D", status: "PROJECT" } as never);
     vi.mocked(client.patch).mockRejectedValue(new Error("patch no"));
     vi.mocked(client.delete).mockRejectedValue(new Error("delete no"));
 
@@ -237,7 +232,7 @@ describe("createVerifiedTransaction", () => {
     const client = createMockClient();
     vi.mocked(client.post).mockResolvedValue({ id: 6, messages: ["Saved."] } as never);
     incomingChecks(client, 6, "missing");
-    vi.mocked(client.get).mockResolvedValue({ id: 6, type: "C", status: "PROJECT" } as never);
+    vi.mocked(client.get).mockResolvedValue({ id: 6, status: "PROJECT" } as never);
 
     const created = await createVerifiedTransaction(client, { ...outgoingBody, type: "C" });
 
@@ -250,7 +245,7 @@ describe("createVerifiedTransaction", () => {
     const client = createMockClient();
     vi.mocked(client.post).mockResolvedValue({ id: 5, messages: ["Saved."] } as never);
     incomingChecks(client, 5, "missing");
-    vi.mocked(client.get).mockResolvedValue({ id: 5, type: "C", status: "PROJECT" } as never);
+    vi.mocked(client.get).mockResolvedValue({ id: 5, status: "PROJECT" } as never);
 
     const created = await createVerifiedTransaction(client, outgoingBody);
 
@@ -270,5 +265,17 @@ describe("createVerifiedTransaction", () => {
       "Transaction 5 was created but could not be read back: HTTP 503",
     );
     expect(client.delete).not.toHaveBeenCalled();
+  });
+
+  it("keeps the draft unconfirmed when the read-back and the day-list fallback both fail", async () => {
+    const client = createMockClient();
+    vi.mocked(client.post).mockResolvedValue({ id: 9, messages: ["Saved."] } as never);
+    incomingChecks(client, 9, new Error("HTTP 503"));
+    vi.mocked(client.get).mockRejectedValue(new Error("HTTP 502"));
+
+    const created = await createVerifiedTransaction(client, outgoingBody);
+
+    expect(client.getAllPages).toHaveBeenCalled();
+    expect(created).toMatchObject({ id: 9, type: "D", direction_confirmed: false });
   });
 });

@@ -1,7 +1,7 @@
 import type { EFinancialsClient } from "../client.js";
 import type { Transaction } from "../types/transaction.js";
 import { errorMessage } from "./errors.js";
-import { type StoredDirection, storedDirection } from "./stored-direction.js";
+import { directionOfRow, type StoredDirection, storedDirection } from "./stored-direction.js";
 import {
   directionFromToolType,
   reportedMessages,
@@ -41,7 +41,10 @@ async function deleteDraft(client: EFinancialsClient, id: number): Promise<void>
   }
 }
 
-async function checkDirection(
+type ReadBack = { stored: Transaction } | { error: string };
+
+/** Day-list fallback; unknown when the lookup itself fails. */
+async function fallbackDirection(
   client: EFinancialsClient,
   id: number,
   date: unknown,
@@ -53,10 +56,28 @@ async function checkDirection(
   }
 }
 
-async function readBack(
+/**
+ * Reads the draft back and takes its direction from RIK's returned `type`.
+ * Falls back to that day's lists only when the row could not be read or its
+ * `type` is missing or not `C` / `D`.
+ */
+async function checkDirection(
   client: EFinancialsClient,
   id: number,
-): Promise<{ stored: Transaction } | { error: string }> {
+  date: unknown,
+): Promise<{ stored: StoredDirection; read: ReadBack }> {
+  const read = await readBack(client, id);
+  if ("stored" in read) {
+    try {
+      return { stored: await directionOfRow(client, read.stored, date, id), read };
+    } catch {
+      return { stored: "unknown", read };
+    }
+  }
+  return { stored: await fallbackDirection(client, id, date), read };
+}
+
+async function readBack(client: EFinancialsClient, id: number): Promise<ReadBack> {
   try {
     const stored = await client.get<Transaction>(`/v1/transactions/${id}`);
     if (stored == null || typeof stored !== "object" || Array.isArray(stored)) {
@@ -70,7 +91,8 @@ async function readBack(
 
 /**
  * Create a PROJECT transaction. The wire `type` is the opposite of the tool
- * contract. When RIK stored the other direction, the draft is patched once and
+ * contract. The stored direction is confirmed from the `type` RIK returns on
+ * GET /transactions/{id}. When RIK stored the other direction, the draft is patched once and
  * then deleted. When the stored direction is unknown, the draft is kept with
  * `direction_confirmed: false`.
  */
@@ -89,7 +111,8 @@ export async function createVerifiedTransaction(
 
   const date = body.date;
   let messages = rikMessages(posted);
-  let stored = await checkDirection(client, id, date);
+  let check = await checkDirection(client, id, date);
+  let stored = check.stored;
   if (stored === oppositeDirection(direction)) {
     try {
       const patched = await client.patch(`/v1/transactions/${id}`, { type: apiType });
@@ -106,7 +129,8 @@ export async function createVerifiedTransaction(
         `${directionError(toolType, apiType, messages)} PATCH failed: ${errorMessage(error)} The draft was deleted.`,
       );
     }
-    stored = await checkDirection(client, id, date);
+    check = await checkDirection(client, id, date);
+    stored = check.stored;
     if (stored === oppositeDirection(direction)) {
       try {
         await deleteDraft(client, id);
@@ -119,7 +143,7 @@ export async function createVerifiedTransaction(
     }
   }
 
-  const read = await readBack(client, id);
+  const read = check.read;
   const result = {
     ...("stored" in read ? read.stored : (body as unknown as Transaction)),
     id,

@@ -15,12 +15,11 @@ import {
   unpaidRemainder,
 } from "../banking/purchase-payment.js";
 import {
-  getIncomingPage,
+  directionOfRow,
+  getDirectionPage,
   labelFetchedRows,
   loadLabelledTransactions,
-  pageOf,
   type StoredDirection,
-  storedDirection,
   type TransactionListFilter,
   type TransactionPage,
   toolTypeForDirection,
@@ -133,7 +132,7 @@ async function findPossibleDuplicatePayments(
     if (!link) {
       continue;
     }
-    const direction = await storedDirection(client, id, tx.date);
+    const direction = await directionOfRow(client, { ...tx, id });
     if (direction !== "outgoing") {
       continue;
     }
@@ -158,7 +157,7 @@ async function readUnpaidRemainder(
   if (Array.isArray(invoice.transactions)) {
     for (const id of invoice.transactions) {
       const tx = (await client.get(`/v1/transactions/${id}`)) as Transaction & { items?: unknown };
-      const direction = await storedDirection(client, id, tx.date);
+      const direction = await directionOfRow(client, { ...tx, id });
       related.push({
         id,
         status: tx.status,
@@ -242,7 +241,7 @@ export function createTransactionTools(client: EFinancialsClient) {
             type: "string",
             enum: ["C", "D"],
             description:
-              "Filter by direction: C = money in, D = money out. Every returned row's type is its stored direction in the same convention (RIK's own GET type field is always C). D is filtered and paged locally, 100 rows per page.",
+              "Filter by direction: C = money in, D = money out. Every returned row's type is its stored direction in the same convention. Both directions are filtered and paged by RIK.",
           },
           clients_id: {
             type: "number",
@@ -264,13 +263,8 @@ export function createTransactionTools(client: EFinancialsClient) {
           clients_id: args.clients_id,
         };
         let page: TransactionPage;
-        if (args.type === "C") {
-          page = await getIncomingPage(client, filter, args.page);
-        } else if (args.type === "D") {
-          const outgoing = (await loadLabelledTransactions(client, filter)).filter(
-            (t) => t.type === "D",
-          );
-          page = pageOf(outgoing, args.page ?? 1);
+        if (args.type === "C" || args.type === "D") {
+          page = await getDirectionPage(client, filter, args.type, args.page);
         } else {
           const response = await client.get<Transaction>("/v1/transactions", {
             ...filter,
@@ -295,7 +289,7 @@ export function createTransactionTools(client: EFinancialsClient) {
 
     get_transaction: {
       description:
-        "Get a bank transaction by ID. The returned type is the stored direction (C = money in, D = money out). RIK's own GET type field is always C, so the direction comes from that day's lists: incoming when the row is in the incoming filter, outgoing when it is only in the unfiltered list. When it is in neither, or the row has no valid date, type is null and direction_confirmed is false. The JSON may include read-only items[] relation rows (relation_table, relation_id, amount, accounts_id). To add relations and confirm, use register_transaction with a full distributions array — the API does not support incremental draft rows.",
+        "Get a bank transaction by ID. The returned type is the stored direction (C = money in, D = money out), read from the type RIK returns (RIK D = incoming, RIK C = outgoing). Only when that type is missing or not C/D is the direction taken from that day's lists instead. When it cannot be determined, type is null and direction_confirmed is false. The JSON may include read-only items[] relation rows (relation_table, relation_id, amount, accounts_id). To add relations and confirm, use register_transaction with a full distributions array — the API does not support incremental draft rows.",
       inputSchema: {
         type: "object" as const,
         properties: {
@@ -309,7 +303,7 @@ export function createTransactionTools(client: EFinancialsClient) {
       handler: async (params: unknown) => {
         const args = parseToolArgs(transactionIdSchema, params);
         const response = (await client.get(`/v1/transactions/${args.id}`)) as Transaction;
-        const direction = await storedDirection(client, args.id, response.date);
+        const direction = await directionOfRow(client, { ...response, id: args.id });
         const type = direction === "unknown" ? null : toolTypeForDirection(direction);
         return {
           content: [
@@ -378,7 +372,7 @@ export function createTransactionTools(client: EFinancialsClient) {
 
     update_transaction: {
       description:
-        "Update a PROJECT draft: clients_id, accounts_id, description, and optional type (C = money in, D = money out). type is translated to RIK's opposite letter, then the stored direction is checked. If RIK still stores the other direction, that is an error and the row is left as RIK saved it. If the row is not in that day's lists, it has no valid date, or the check itself fails, the update stands with direction_confirmed false. Does not add or change distribution/relation rows — that is register_transaction (e-arveldaja UI: Add a row under transaction relations, then Save and confirm). Set clients_id before register when missing; the API often rejects confirmation with buyer/supplier missing.",
+        "Update a PROJECT draft: clients_id, accounts_id, description, and optional type (C = money in, D = money out). type is translated to RIK's opposite letter, then the stored direction is checked. If RIK still stores the other direction, that is an error and the row is left as RIK saved it. The direction is confirmed from the type RIK returns when the row is read back; only when that type is missing or not C/D is it checked against that day's lists. If the direction cannot be determined, or the check itself fails, the update stands with direction_confirmed false. Does not add or change distribution/relation rows — that is register_transaction (e-arveldaja UI: Add a row under transaction relations, then Save and confirm). Set clients_id before register when missing; the API often rejects confirmation with buyer/supplier missing.",
       inputSchema: {
         type: "object" as const,
         properties: {
@@ -421,7 +415,7 @@ export function createTransactionTools(client: EFinancialsClient) {
         if (type !== undefined) {
           try {
             const row = (await client.get(`/v1/transactions/${id}`)) as Transaction;
-            stored = await storedDirection(client, id, row.date);
+            stored = await directionOfRow(client, { ...row, id });
           } catch {
             stored = "unknown";
           }
@@ -459,7 +453,7 @@ export function createTransactionTools(client: EFinancialsClient) {
 
     create_transaction: {
       description:
-        "Create a bank transaction draft (PROJECT). type C is money in and type D is money out. RIK stores the opposite letter (D incoming, C outgoing); this tool translates it and checks the stored direction. The result is the stored transaction with tool type, rik_messages, and direction_confirmed, not RIK's raw { code, messages, created_object_id }. If RIK stored the other direction, the draft is patched once and deleted if still wrong. If the row is not in that day's lists, or the check itself fails, the draft is kept with direction_confirmed false. Writable fields: accounts_dimensions_id, type, amount, cl_currencies_id, date (YYYY-MM-DD), and optional clients_id, description, ref_number, bank_account_name, base_amount, currency_rate, transactions_files_id, export_format. To pay a confirmed purchase invoice, use pay_purchase_invoice.",
+        "Create a bank transaction draft (PROJECT). type C is money in and type D is money out. RIK stores the opposite letter (D incoming, C outgoing); this tool translates it and checks the stored direction. The result is the stored transaction with tool type, rik_messages, and direction_confirmed, not RIK's raw { code, messages, created_object_id }. If RIK stored the other direction, the draft is patched once and deleted if still wrong. The direction is confirmed from the type RIK returns when the draft is read back; only when that type is missing or not C/D is it checked against that day's lists. If the direction cannot be determined, or the check itself fails, the draft is kept with direction_confirmed false. Writable fields: accounts_dimensions_id, type, amount, cl_currencies_id, date (YYYY-MM-DD), and optional clients_id, description, ref_number, bank_account_name, base_amount, currency_rate, transactions_files_id, export_format. To pay a confirmed purchase invoice, use pay_purchase_invoice.",
       inputSchema: {
         type: "object" as const,
         properties: {
@@ -471,7 +465,7 @@ export function createTransactionTools(client: EFinancialsClient) {
             type: "string",
             enum: ["C", "D"],
             description:
-              "C = money in, D = money out. RIK stores the opposite letter; the returned type is the direction you asked for. direction_confirmed is false when that day's lists do not show the row.",
+              "C = money in, D = money out. RIK stores the opposite letter; the returned type is the direction you asked for. direction_confirmed is false when the stored direction cannot be determined.",
           },
           amount: { type: "number", description: "Transaction amount" },
           cl_currencies_id: {
