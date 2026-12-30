@@ -75,8 +75,11 @@ describe("transaction tools", () => {
     routePaymentLists(transactionLists([{ id }], []), currency);
   }
 
-  it("list_transactions type C pages RIK's incoming-rows filter", async () => {
-    vi.mocked(client.get).mockResolvedValue({ ...transactionsFixture.list_paginated } as never);
+  it("list_transactions type C pages RIK's incoming filter (RIK type D)", async () => {
+    vi.mocked(client.get).mockResolvedValue({
+      ...transactionsFixture.list_paginated,
+      items: [{ id: 1, amount: 10, type: "D" }],
+    } as never);
 
     const result = await tools.list_transactions.handler({
       page: 2,
@@ -105,13 +108,15 @@ describe("transaction tools", () => {
     expect(client.getAllPages).not.toHaveBeenCalled();
   });
 
-  it("list_transactions type D lists everything else and pages locally", async () => {
-    const rows = [
-      { id: 1, date: "2026-10-01", status: "PROJECT" },
-      { id: 2, date: "2026-10-02", status: "PROJECT" },
-      { id: 3, date: "2026-10-03", status: "CONFIRMED" },
-    ];
-    mockTransactionLists(client, rows, [2]);
+  it("list_transactions type D pages RIK's outgoing filter (RIK type C)", async () => {
+    vi.mocked(client.get).mockResolvedValue({
+      items: [
+        { id: 1, date: "2026-10-01", status: "PROJECT", type: "C" },
+        { id: 3, date: "2026-10-03", status: "CONFIRMED", type: "C" },
+      ],
+      current_page: 1,
+      total_pages: 2,
+    } as never);
 
     const first = parseToolJson(
       await tools.list_transactions.handler({ type: "D", clients_id: 4 }),
@@ -120,25 +125,57 @@ describe("transaction tools", () => {
       [1, "D"],
       [3, "D"],
     ]);
-    expect(first).toMatchObject({ current_page: 1, total_pages: 1 });
-    expect(client.getAllPages).toHaveBeenCalledWith("/v1/transactions", { clients_id: 4 });
-    expect(client.getAllPages).toHaveBeenCalledWith("/v1/transactions", {
+    expect(first).toMatchObject({ current_page: 1, total_pages: 2 });
+    expect(client.get).toHaveBeenCalledWith("/v1/transactions", {
       clients_id: 4,
-      type: "D",
+      type: "C",
+      page: undefined,
     });
-    expect(client.get).not.toHaveBeenCalled();
+    expect(client.getAllPages).not.toHaveBeenCalled();
 
+    vi.mocked(client.get).mockResolvedValue({
+      items: [],
+      current_page: 2,
+      total_pages: 2,
+    } as never);
     const second = parseToolJson(await tools.list_transactions.handler({ type: "D", page: 2 })) as {
       items: unknown[];
       current_page: number;
     };
     expect(second).toMatchObject({ items: [], current_page: 2 });
+    expect(client.get).toHaveBeenLastCalledWith("/v1/transactions", { type: "C", page: 2 });
   });
 
-  it("list_transactions without type labels the page from incoming rows in its date range", async () => {
+  it("list_transactions falls back to the day lists for a filtered row without a usable type", async () => {
+    const rows = [
+      { id: 1, date: "2026-10-01", status: "PROJECT" },
+      { id: 2, date: "2026-10-02", status: "PROJECT" },
+    ];
+    vi.mocked(client.get).mockResolvedValue({
+      items: rows,
+      current_page: 1,
+      total_pages: 1,
+    } as never);
+    mockTransactionLists(client, rows, [2]);
+
+    const data = parseToolJson(await tools.list_transactions.handler({ type: "C" })) as {
+      items: Array<{ id: number; type: string }>;
+    };
+    expect(data.items.map((row) => [row.id, row.type])).toEqual([
+      [1, "D"],
+      [2, "C"],
+    ]);
+    expect(client.getAllPages).toHaveBeenCalledWith("/v1/transactions", {
+      start_date: "2026-10-01",
+      end_date: "2026-10-02",
+      type: "D",
+    });
+  });
+
+  it("list_transactions without type labels the page from each row's type", async () => {
     const rows = [
       { id: 1, date: "2026-10-01", type: "C" },
-      { id: 2, date: "2026-10-03", type: "C" },
+      { id: 2, date: "2026-10-03", type: "D" },
     ];
     vi.mocked(client.get).mockResolvedValue({
       items: rows,
@@ -156,12 +193,7 @@ describe("transaction tools", () => {
       [2, "C"],
     ]);
     expect(data.total_pages).toBe(2);
-    expect(client.getAllPages).toHaveBeenCalledWith("/v1/transactions", {
-      status: "PROJECT",
-      start_date: "2026-10-01",
-      end_date: "2026-10-03",
-      type: "D",
-    });
+    expect(client.getAllPages).not.toHaveBeenCalled();
   });
 
   it("list_transactions defaults items when response has no items key", async () => {
@@ -188,21 +220,12 @@ describe("transaction tools", () => {
     expect(data.total_pages).toBe(1);
   });
 
-  it("get_transaction labels the row from that day's incoming rows", async () => {
+  it("get_transaction reads the direction from RIK's type without day lists", async () => {
     vi.mocked(client.get).mockResolvedValue({ ...transactionsFixture.single } as never);
-    mockTransactionLists(client, [{ id: 42 }], []);
 
     const outgoing = await tools.get_transaction.handler({ id: 42 });
     expect(client.get).toHaveBeenCalledWith("/v1/transactions/42");
-    expect(client.getAllPages).toHaveBeenCalledWith("/v1/transactions", {
-      start_date: "2026-10-01",
-      end_date: "2026-10-01",
-    });
-    expect(client.getAllPages).toHaveBeenCalledWith("/v1/transactions", {
-      start_date: "2026-10-01",
-      end_date: "2026-10-01",
-      type: "D",
-    });
+    expect(client.getAllPages).not.toHaveBeenCalled();
     expect(parseToolJson(outgoing)).toEqual({
       id: 42,
       description: "Wire",
@@ -211,7 +234,7 @@ describe("transaction tools", () => {
       direction_confirmed: true,
     });
 
-    mockTransactionLists(client, [{ id: 42 }], [42]);
+    vi.mocked(client.get).mockResolvedValue({ ...transactionsFixture.single, type: "D" } as never);
     const incoming = await tools.get_transaction.handler({ id: 42 });
     expect(parseToolJson(incoming)).toMatchObject({
       id: 42,
@@ -220,8 +243,25 @@ describe("transaction tools", () => {
     });
   });
 
-  it("get_transaction reports unknown when the row is not in that day's lists", async () => {
-    vi.mocked(client.get).mockResolvedValue({ ...transactionsFixture.single } as never);
+  it("get_transaction falls back to that day's lists when the type is missing", async () => {
+    vi.mocked(client.get).mockResolvedValue({
+      id: 42,
+      description: "Wire",
+      date: "2026-10-01",
+    } as never);
+    mockTransactionLists(client, [{ id: 42 }], [42]);
+    expect(parseToolJson(await tools.get_transaction.handler({ id: 42 }))).toMatchObject({
+      type: "C",
+      direction_confirmed: true,
+    });
+    vi.mocked(client.getAllPages).mockResolvedValue([] as never);
+  });
+
+  it("get_transaction reports unknown when the type is unusable and the row is not in that day's lists", async () => {
+    vi.mocked(client.get).mockResolvedValue({
+      ...transactionsFixture.single,
+      type: "X",
+    } as never);
 
     const missing = parseToolJson(await tools.get_transaction.handler({ id: 42 })) as {
       type: string | null;
@@ -231,7 +271,7 @@ describe("transaction tools", () => {
     expect(missing.direction_confirmed).toBe(false);
 
     vi.mocked(client.getAllPages).mockClear();
-    vi.mocked(client.get).mockResolvedValue({ id: 42, description: "Wire", type: "C" } as never);
+    vi.mocked(client.get).mockResolvedValue({ id: 42, description: "Wire" } as never);
     const noDate = parseToolJson(await tools.get_transaction.handler({ id: 42 })) as {
       type: string | null;
       direction_confirmed: boolean;
@@ -363,8 +403,7 @@ describe("transaction tools", () => {
       id: 2,
       messages: ["Incoming payment has been saved."],
     } as never);
-    vi.mocked(client.get).mockResolvedValue({ id: 2, type: "C", status: "PROJECT" } as never);
-    mockTransactionLists(client, [{ id: 2 }], [2]);
+    vi.mocked(client.get).mockResolvedValue({ id: 2, type: "D", status: "PROJECT" } as never);
 
     await tools.create_transaction.handler({
       accounts_dimensions_id: 1,
@@ -551,20 +590,12 @@ describe("transaction tools", () => {
       messages: ["Outgoing payment has been saved."],
     } as never);
     vi.mocked(client.get).mockResolvedValue({ id: 7, type: "C", date: "2026-10-01" } as never);
-    listOutgoingDraft(7);
 
     const result = await tools.update_transaction.handler({ id: 7, type: "D" });
 
     expect(client.patch).toHaveBeenCalledWith("/v1/transactions/7", { type: "C" });
-    expect(client.getAllPages).toHaveBeenCalledWith("/v1/transactions", {
-      start_date: "2026-10-01",
-      end_date: "2026-10-01",
-    });
-    expect(client.getAllPages).toHaveBeenCalledWith("/v1/transactions", {
-      start_date: "2026-10-01",
-      end_date: "2026-10-01",
-      type: "D",
-    });
+    expect(client.get).toHaveBeenCalledWith("/v1/transactions/7");
+    expect(client.getAllPages).not.toHaveBeenCalled();
     expect(parseToolJson(result)).toMatchObject({
       success: true,
       type: "D",
@@ -577,14 +608,20 @@ describe("transaction tools", () => {
     vi.mocked(client.patch).mockResolvedValue({
       messages: ["Incoming payment has been saved."],
     } as never);
-    vi.mocked(client.get).mockResolvedValue({ id: 7, type: "C", date: "2026-10-01" } as never);
-    mockTransactionLists(client, [{ id: 7 }], [7]);
+    vi.mocked(client.get).mockResolvedValue({ id: 7, type: "D", date: "2026-10-01" } as never);
 
     await expect(tools.update_transaction.handler({ id: 7, type: "D" })).rejects.toThrow(
       "Transaction 7 was updated, but RIK still stores it as incoming, not type D (outgoing). RIK reported: Incoming payment has been saved.",
     );
 
+    // The other letter: RIK stored an outgoing row (C) for a requested incoming type C.
+    vi.mocked(client.get).mockResolvedValue({ id: 7, type: "C", date: "2026-10-01" } as never);
+    await expect(tools.update_transaction.handler({ id: 7, type: "C" })).rejects.toThrow(
+      "Transaction 7 was updated, but RIK still stores it as outgoing, not type C (incoming).",
+    );
+
     vi.mocked(client.patch).mockResolvedValue({} as never);
+    vi.mocked(client.get).mockResolvedValue({ id: 7, date: "2026-10-01" } as never);
     vi.mocked(client.getAllPages).mockRejectedValue(new Error("HTTP 503"));
     const unconfirmed = parseToolJson(
       await tools.update_transaction.handler({ id: 7, type: "C" }),
@@ -593,9 +630,9 @@ describe("transaction tools", () => {
     expect(unconfirmed.direction_confirmed).toBe(false);
   });
 
-  it("update_transaction leaves the direction unconfirmed when the row is not listed", async () => {
+  it("update_transaction leaves the direction unconfirmed when the type is missing and the row is not listed", async () => {
     vi.mocked(client.patch).mockResolvedValue({} as never);
-    vi.mocked(client.get).mockResolvedValue({ id: 7, type: "C", date: "2026-10-01" } as never);
+    vi.mocked(client.get).mockResolvedValue({ id: 7, date: "2026-10-01" } as never);
 
     const missing = parseToolJson(await tools.update_transaction.handler({ id: 7, type: "D" })) as {
       success: boolean;
@@ -605,7 +642,7 @@ describe("transaction tools", () => {
     expect(missing.direction_confirmed).toBe(false);
 
     vi.mocked(client.getAllPages).mockClear();
-    vi.mocked(client.get).mockResolvedValue({ id: 7, type: "C" } as never);
+    vi.mocked(client.get).mockResolvedValue({ id: 7 } as never);
     const noDate = parseToolJson(await tools.update_transaction.handler({ id: 7, type: "C" })) as {
       direction_confirmed: boolean;
     };
@@ -678,7 +715,7 @@ describe("transaction tools", () => {
         clients_id: 19,
         cl_currencies_id: "EUR",
       } as never)
-      .mockResolvedValueOnce({ id: 79, type: "C", status: "PROJECT" } as never);
+      .mockResolvedValueOnce({ id: 79, status: "PROJECT" } as never);
     vi.mocked(client.post).mockResolvedValue({ id: 79, messages: ["Saved."] } as never);
     let transactionListsSeen = 0;
     routePaymentLists(() => {
@@ -853,14 +890,11 @@ describe("transaction tools", () => {
     );
     expect(paid).toMatchObject({ transaction_id: 80, registered: true });
     expect(client.getAllPages).toHaveBeenCalledWith("/v1/account_dimensions");
-    expect(client.getAllPages).toHaveBeenCalledWith("/v1/transactions", {
+    // The read-back row carries RIK's type, so the direction check needs no day lists.
+    expect(client.get).toHaveBeenCalledWith("/v1/transactions/80");
+    expect(client.getAllPages).not.toHaveBeenCalledWith("/v1/transactions", {
       start_date: "2026-10-01",
       end_date: "2026-10-01",
-    });
-    expect(client.getAllPages).toHaveBeenCalledWith("/v1/transactions", {
-      start_date: "2026-10-01",
-      end_date: "2026-10-01",
-      type: "D",
     });
     expect(client.getAllPages).not.toHaveBeenCalledWith("/v1/transactions", {
       status: "PROJECT",

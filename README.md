@@ -320,7 +320,7 @@ Static and templated resources use the **`efinancials://`** URI scheme. This sch
 
 ### Transactions
 
-RIK's GET returns `type: "C"` for every transaction, whichever direction it was saved with. The tools read the stored direction from that day's lists. A row in the `type` filter (it ignores the letter and returns only incoming rows) is money in. A row that is only in the unfiltered list is money out. A row in neither list, or one with no valid date, has an unknown direction: reads return `type: null`, and a create is kept with `direction_confirmed: false`.
+Since 17.12.2026, RIK's GET returns the stored `type`: `D` for an incoming payment and `C` for an outgoing one. The tools translate it to the tool convention (`C` money in, `D` money out). Only when a row's `type` is missing or not `C` / `D` do the tools fall back to that day's lists: a row in the `type=D` filter is money in, a row only in the unfiltered list is money out, and a row in neither has an unknown direction (reads return `type: null`, and a create is kept with `direction_confirmed: false`).
 
 | Tool | Description |
 |------|-------------|

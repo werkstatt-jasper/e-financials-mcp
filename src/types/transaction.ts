@@ -6,7 +6,12 @@ export interface Transaction {
   bank_accounts_id: number;
   bank_ref_number: string;
   bank_subtype: string;
-  type: "C" | "D"; // Tool contract: C = money in, D = money out. RIK's wire letter is the opposite.
+  /**
+   * As returned by tools: C = money in, D = money out. RIK's GET letter is the
+   * opposite (D incoming, C outgoing); the tools translate it. Typed as the
+   * documented enum, but callers must tolerate unexpected runtime values.
+   */
+  type: "C" | "D";
   bank_account_no: string | null;
   bank_account_name: string | null;
   ref_number: string | null;

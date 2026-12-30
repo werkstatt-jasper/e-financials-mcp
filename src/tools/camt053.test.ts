@@ -255,7 +255,7 @@ describe("process_camt053", () => {
 
   it("execute creates PROJECT transactions and continues after per-entry errors", async () => {
     mockLookups([], [101]);
-    vi.mocked(client.get).mockResolvedValue({ id: 101, type: "C", status: "PROJECT" } as never);
+    vi.mocked(client.get).mockResolvedValue({ id: 101, type: "D", status: "PROJECT" } as never);
     vi.mocked(client.post)
       .mockResolvedValueOnce({ id: 101, messages: ["Incoming payment has been saved."] } as never)
       .mockRejectedValueOnce(new Error("boom"));
@@ -409,7 +409,7 @@ describe("process_camt053", () => {
       }
       return [] as never;
     });
-    vi.mocked(client.get).mockResolvedValue({ id: 500, type: "C", status: "PROJECT" } as never);
+    vi.mocked(client.get).mockResolvedValue({ id: 500, type: "D", status: "PROJECT" } as never);
     vi.mocked(client.post).mockResolvedValue({
       created_object_id: 500,
       messages: ["Incoming payment has been saved."],
@@ -433,7 +433,7 @@ describe("process_camt053", () => {
       }
       return (path === "/v1/account_dimensions" ? [dimension] : []) as never;
     });
-    vi.mocked(client.get).mockResolvedValue({ id: 102, type: "C", status: "PROJECT" } as never);
+    vi.mocked(client.get).mockResolvedValue({ id: 102, status: "PROJECT" } as never);
     vi.mocked(client.post).mockResolvedValue({ id: 102, messages: ["Saved."] } as never);
     const xml = camtXml(ntry({ amt: "3", date: "2025-06-03", ref: "U1", dir: "DBIT" }));
     const result = await tools.process_camt053.handler({

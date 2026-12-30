@@ -48,7 +48,8 @@ function existingTx(overrides: Partial<Transaction> = {}): Transaction {
     bank_accounts_id: 1,
     bank_ref_number: "",
     bank_subtype: "",
-    type: "C",
+    // RIK letter: D = incoming payment.
+    type: "D",
     bank_account_no: null,
     bank_account_name: "Example Customer OÜ",
     ref_number: "INV-1001",
@@ -367,7 +368,7 @@ DUP,COMPLETED,OUT,10,10,1,2026-03-12 10:00:00,A,B
     mockLookups([
       existingTx({
         id: 50,
-        type: "D",
+        type: "C",
         date: "2026-03-02",
         amount: 42,
         cl_currencies_id: "USD",
@@ -492,7 +493,7 @@ DUP,COMPLETED,OUT,10,10,1,2026-03-12 10:00:00,A,B
 
   it("records an unconfirmed direction and a fee-row create error", async () => {
     mockLookups([], []);
-    vi.mocked(client.get).mockResolvedValue({ id: 201, type: "C", status: "PROJECT" } as never);
+    vi.mocked(client.get).mockResolvedValue({ id: 201, status: "PROJECT" } as never);
     vi.mocked(client.post)
       .mockResolvedValueOnce({ id: 201, messages: ["Saved."] } as never)
       .mockRejectedValueOnce(new Error("fee failed"));
@@ -527,7 +528,7 @@ DUP,COMPLETED,OUT,10,10,1,2026-03-12 10:00:00,A,B
       [
         existingTx({
           id: 77,
-          type: "D",
+          type: "C",
           date: "2026-03-02",
           amount: 1.5,
           cl_currencies_id: "USD",
@@ -559,7 +560,7 @@ DUP,COMPLETED,OUT,10,10,1,2026-03-12 10:00:00,A,B
 
   it("counts an unconfirmed fee direction when the one-day list does not include the fee row", async () => {
     mockLookups([], [], [bankDimension, feeDimension], [401]);
-    vi.mocked(client.get).mockResolvedValue({ id: 401, type: "C", status: "PROJECT" } as never);
+    vi.mocked(client.get).mockResolvedValue({ id: 401, status: "PROJECT" } as never);
     vi.mocked(client.post)
       .mockResolvedValueOnce({ id: 401, messages: ["Saved."] } as never)
       .mockResolvedValueOnce({ id: 402, messages: ["Saved."] } as never);

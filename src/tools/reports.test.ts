@@ -52,7 +52,8 @@ describe("report tools", () => {
       start_date: "2025-06-01",
       end_date: "2025-06-30",
     });
-    expect(client.getAllPages).toHaveBeenCalledWith("/v1/transactions", {
+    // Rows carry RIK's type, so no separate incoming-rows lookup is needed.
+    expect(client.getAllPages).not.toHaveBeenCalledWith("/v1/transactions", {
       start_date: "2025-06-01",
       end_date: "2025-06-30",
       type: "D",

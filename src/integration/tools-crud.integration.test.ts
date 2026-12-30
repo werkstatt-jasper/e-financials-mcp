@@ -538,8 +538,7 @@ describe("CRUD tool handlers (integration)", () => {
       const id = extractCreatedId(createData);
       expect(id).toBeGreaterThan(0);
       transactionIds.add(id);
-      // RIK GET returns type C for both directions; the stored direction comes
-      // from the list's type filter, which returns only incoming rows.
+      // The stored direction is confirmed from the type RIK returns on GET.
       expect(createData.type).toBe(type);
       expect(createData.direction_confirmed).toBe(true);
       return id;
