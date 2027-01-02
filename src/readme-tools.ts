@@ -15,6 +15,7 @@ import { createMonthEndCloseTools } from "./tools/month-end-close.js";
 import { createProductTools } from "./tools/products.js";
 import { createReferenceTools } from "./tools/reference.js";
 import { createReportTools } from "./tools/reports.js";
+import { createSupplierTools } from "./tools/suppliers.js";
 import { createTransactionTools } from "./tools/transactions.js";
 import { createWiseImportTools } from "./tools/wise-import.js";
 
@@ -33,6 +34,7 @@ export function readmeToolGroups(): ToolGroup[] {
   return [
     { title: "Bank transactions", tools: createTransactionTools(client) },
     { title: "Clients", tools: createClientTools(client) },
+    { title: "Supplier resolution and booking", tools: createSupplierTools(client) },
     { title: "Invoices", tools: createInvoiceTools(client) },
     { title: "Invoice settings", tools: createInvoiceSettingsTools(client) },
     { title: "Journals", tools: createJournalTools(client) },
