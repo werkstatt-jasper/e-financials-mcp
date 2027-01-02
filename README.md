@@ -1,10 +1,12 @@
+<p align="center"><img src=".github/hero.png" alt="Werkzeug — open-source MCP server for Estonian e-Financials" width="1200"></p>
+
 # e-financials-mcp
 
 Open-source MCP server for **e-arveldaja** (the online accounting software of RIK, the Estonian Centre of Registers and Information Systems), known in English as **e-Financials**. It wraps the [RIK e-Financials REST API](https://abiinfo.rik.ee/en/e-financials/e-financials-api/technical-documentation-developers) and exposes accounting operations (bank transactions, clients, invoices, chart of accounts, journals, products, reports) as **Model Context Protocol** tools, so AI assistants (Claude, ChatGPT, Cursor, etc.) can work with your company's e-arveldaja data.
 
 ## Hosted: werkzeug.ee
 
-No install needed. Sign up at [werkzeug.ee](https://werkzeug.ee), get your personal MCP endpoint (`https://werkzeug.ee/mcp/c/<id>`) and paste it into Claude, ChatGPT, Cursor or Grok Bot as a remote MCP server. Client-by-client steps: [werkzeug.ee/docs](https://werkzeug.ee/docs/).
+No install needed. Sign up at [werkzeug.ee](https://werkzeug.ee) and connect with the shared OAuth URL `https://werkzeug.ee/mcp` (the default; no API key needed), then pick the company when you sign in. If your client does not support sign-in, use the per-company URL `https://werkzeug.ee/mcp/c/<id>` and an MCP API key instead. Client-by-client steps: [werkzeug.ee/docs](https://werkzeug.ee/docs/).
 
 Prefer to run it yourself over **stdio**? See [Quick start](#quick-start) below.
 
