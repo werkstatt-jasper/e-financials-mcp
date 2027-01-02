@@ -200,6 +200,33 @@ function nonEmptyRegCode(regCode: string | undefined): string | undefined {
   return trimmed ? trimmed : undefined;
 }
 
+/** Maps user-friendly CreateClientParams to the RIK `POST /v1/clients` payload. */
+export function buildCreateClientApiParams(params: CreateClientParams): CreateClientAPIParams {
+  const addressParts = [params.address, params.city, params.postal_code].filter(Boolean);
+  const address_text = addressParts.length > 0 ? addressParts.join(", ") : undefined;
+
+  const isPhysical = params.is_physical_entity === true;
+  const code = isPhysical ? nonEmptyRegCode(params.reg_code) : params.reg_code;
+
+  return {
+    name: params.name,
+    ...(code !== undefined ? { code } : {}),
+    invoice_vat_no: params.vat_no,
+    email: params.email,
+    telephone: params.phone,
+    address_text: address_text,
+    cl_code_country: normalizeCountryCode(params.country_code) || "EST",
+    is_client: params.is_buyer ?? false,
+    is_supplier: params.is_supplier ?? false,
+    bank_account_no: params.bank_account,
+    invoice_days: params.payment_term_days,
+    ...entityTypeFlags(isPhysical),
+    is_member: false,
+    send_invoice_to_email: false,
+    send_invoice_to_accounting_email: false,
+  };
+}
+
 /** Maps user-facing partial params to RIK `Clients` JSON for PATCH (only defined keys). */
 function buildPartialClientPatchBody(params: UpdateClientParams): Record<string, unknown> {
   const body: Record<string, unknown> = {};
@@ -419,34 +446,7 @@ export function createClientTools(client: EFinancialsClient) {
       },
       handler: async (params: unknown) => {
         const paramsParsed = parseToolArgs(createClientSchema, params) as CreateClientParams;
-        // Build address_text from components if provided
-        const addressParts = [
-          paramsParsed.address,
-          paramsParsed.city,
-          paramsParsed.postal_code,
-        ].filter(Boolean);
-        const address_text = addressParts.length > 0 ? addressParts.join(", ") : undefined;
-
-        const isPhysical = paramsParsed.is_physical_entity === true;
-        const code = isPhysical ? nonEmptyRegCode(paramsParsed.reg_code) : paramsParsed.reg_code;
-        // Map user-friendly params to API field names
-        const apiParams: CreateClientAPIParams = {
-          name: paramsParsed.name,
-          ...(code !== undefined ? { code } : {}),
-          invoice_vat_no: paramsParsed.vat_no,
-          email: paramsParsed.email,
-          telephone: paramsParsed.phone,
-          address_text: address_text,
-          cl_code_country: normalizeCountryCode(paramsParsed.country_code) || "EST",
-          is_client: paramsParsed.is_buyer ?? false,
-          is_supplier: paramsParsed.is_supplier ?? false,
-          bank_account_no: paramsParsed.bank_account,
-          invoice_days: paramsParsed.payment_term_days,
-          ...entityTypeFlags(isPhysical),
-          is_member: false,
-          send_invoice_to_email: false,
-          send_invoice_to_accounting_email: false,
-        };
+        const apiParams = buildCreateClientApiParams(paramsParsed);
 
         const response = await client.post<Client>("/v1/clients", apiParams);
         return {

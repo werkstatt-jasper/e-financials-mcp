@@ -35,6 +35,7 @@ import { createMonthEndCloseTools } from "./tools/month-end-close.js";
 import { createProductTools } from "./tools/products.js";
 import { createReferenceTools } from "./tools/reference.js";
 import { createReportTools } from "./tools/reports.js";
+import { createSupplierTools } from "./tools/suppliers.js";
 import { createTransactionTools } from "./tools/transactions.js";
 import { createWiseImportTools } from "./tools/wise-import.js";
 import { parseToolArgs } from "./validation/tool-args.js";
@@ -57,6 +58,7 @@ export function buildAllTools(client: EFinancialsClient): ToolRecord {
   return {
     ...createTransactionTools(client),
     ...createClientTools(client),
+    ...createSupplierTools(client),
     ...createInvoiceTools(client),
     ...createInvoiceSettingsTools(client),
     ...createJournalTools(client),

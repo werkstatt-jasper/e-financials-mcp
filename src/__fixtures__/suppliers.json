@@ -1,0 +1,192 @@
+{
+  "own_vat_info": {
+    "vat_number": "EE900000099",
+    "tax_refnumber": "REF900099"
+  },
+  "own_bank_accounts": {
+    "items": [
+      {
+        "id": 1,
+        "account_name_est": "Arvelduskonto",
+        "account_no": "EE009900009900009900",
+        "iban_code": "EE009900009900009900"
+      }
+    ]
+  },
+  "clients_pool": {
+    "items": [
+      {
+        "id": 100,
+        "name": "My Own Company OÜ",
+        "reg_code": "90000099",
+        "vat_no": "EE900000099",
+        "country_code": "EE",
+        "is_buyer": false,
+        "is_supplier": true,
+        "is_active": true,
+        "bank_account": "EE009900009900009900",
+        "email": null,
+        "phone": null,
+        "address": null,
+        "city": null,
+        "postal_code": null,
+        "bank_name": null,
+        "payment_term_days": null
+      },
+      {
+        "id": 201,
+        "name": "Põhja Pilv OÜ",
+        "reg_code": "90000001",
+        "vat_no": "EE900000001",
+        "country_code": "EE",
+        "is_buyer": false,
+        "is_supplier": true,
+        "is_active": true,
+        "bank_account": "EE001100001122334455",
+        "email": "billing@pohjapilv.example",
+        "phone": null,
+        "address": null,
+        "city": "Tallinn",
+        "postal_code": null,
+        "bank_name": null,
+        "payment_term_days": 14
+      },
+      {
+        "id": 202,
+        "name": "Lääne Logistika AS",
+        "reg_code": "90000002",
+        "vat_no": "EE900000002",
+        "country_code": "EE",
+        "is_buyer": false,
+        "is_supplier": true,
+        "is_active": true,
+        "bank_account": "EE002200002233445566",
+        "email": null,
+        "phone": null,
+        "address": null,
+        "city": "Tartu",
+        "postal_code": null,
+        "bank_name": null,
+        "payment_term_days": 7
+      },
+      {
+        "id": 203,
+        "name": "Nordic SaaS GmbH",
+        "reg_code": "HRB90003",
+        "vat_no": "DE900000003",
+        "country_code": "DE",
+        "is_buyer": false,
+        "is_supplier": true,
+        "is_active": true,
+        "bank_account": "DE00330000334455667788",
+        "email": "ap@nordicsaas.example",
+        "phone": null,
+        "address": null,
+        "city": "Berlin",
+        "postal_code": null,
+        "bank_name": null,
+        "payment_term_days": 30
+      },
+      {
+        "id": 204,
+        "name": "Global Cloud Inc",
+        "reg_code": null,
+        "vat_no": null,
+        "country_code": "US",
+        "is_buyer": false,
+        "is_supplier": true,
+        "is_active": true,
+        "bank_account": null,
+        "email": "billing@globalcloud.example",
+        "phone": null,
+        "address": null,
+        "city": "Austin",
+        "postal_code": null,
+        "bank_name": null,
+        "payment_term_days": 30
+      }
+    ]
+  },
+  "supplier_purchase_history": {
+    "items": [
+      {
+        "id": 501,
+        "number": "INV-2026-01",
+        "clients_id": 201,
+        "client_name": "Põhja Pilv OÜ",
+        "create_date": "2026-01-15",
+        "cl_currencies_id": "EUR",
+        "gross_price": 124,
+        "vat_price": 24,
+        "status": "CONFIRMED",
+        "payment_status": "PAID",
+        "items": [
+          {
+            "id": 1,
+            "custom_title": "Monthly cloud server hosting",
+            "cl_purchase_articles_id": 44,
+            "purchase_accounts_id": 5210,
+            "purchase_accounts_dimensions_id": 10,
+            "vat_rate_dropdown": "24",
+            "vat_accounts_id": 1510,
+            "vat_accounts_dimensions_id": null,
+            "cl_vat_articles_id": 1,
+            "reversed_vat_id": null
+          }
+        ]
+      },
+      {
+        "id": 502,
+        "number": "INV-2026-02",
+        "clients_id": 201,
+        "client_name": "Põhja Pilv OÜ",
+        "create_date": "2026-02-15",
+        "cl_currencies_id": "EUR",
+        "gross_price": 620,
+        "vat_price": 120,
+        "status": "CONFIRMED",
+        "payment_status": "PAID",
+        "items": [
+          {
+            "id": 2,
+            "custom_title": "Office hardware laptop workstation",
+            "cl_purchase_articles_id": 25,
+            "purchase_accounts_id": 4210,
+            "purchase_accounts_dimensions_id": 12,
+            "vat_rate_dropdown": "24",
+            "vat_accounts_id": 1510,
+            "vat_accounts_dimensions_id": null,
+            "cl_vat_articles_id": 1,
+            "reversed_vat_id": null
+          }
+        ]
+      },
+      {
+        "id": 503,
+        "number": "INV-2026-03-DRAFT",
+        "clients_id": 201,
+        "client_name": "Põhja Pilv OÜ",
+        "create_date": "2026-03-15",
+        "cl_currencies_id": "EUR",
+        "gross_price": 99,
+        "vat_price": 0,
+        "status": "PROJECT",
+        "payment_status": null,
+        "items": [
+          {
+            "id": 3,
+            "custom_title": "Monthly cloud server hosting",
+            "cl_purchase_articles_id": 68,
+            "purchase_accounts_id": 9900,
+            "purchase_accounts_dimensions_id": null,
+            "vat_rate_dropdown": "-",
+            "vat_accounts_id": null,
+            "vat_accounts_dimensions_id": null,
+            "cl_vat_articles_id": null,
+            "reversed_vat_id": null
+          }
+        ]
+      }
+    ]
+  }
+}
