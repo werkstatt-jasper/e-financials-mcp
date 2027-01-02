@@ -249,10 +249,10 @@ describe("createSupplierTools", () => {
       expect(data.source_invoices[0].id).toBe(501);
       expect(data.alternative_patterns).toHaveLength(1);
       expect(data.alternative_patterns[0].treatment.cl_purchase_articles_id).toBe(25);
-      expect(data.reverse_charge.source).toBe("none");
+      expect(data.reverse_charge.source).toBe("supplier_history");
     });
 
-    it("hydrates line items when list response omits items and applies foreign reverse charge", async () => {
+    it("hydrates line items when list response omits items and respects confirmed history over foreign default", async () => {
       const client = makeMockClient();
       client.getAllPages.mockResolvedValue([
         {
@@ -261,6 +261,16 @@ describe("createSupplierTools", () => {
           clients_id: 203,
           client_name: "Nordic SaaS GmbH",
           create_date: "2026-04-01",
+          cl_currencies_id: "EUR",
+          status: "CONFIRMED",
+          payment_status: "PAID",
+        },
+        {
+          id: 602,
+          number: "DE-11",
+          clients_id: 203,
+          client_name: "Nordic SaaS GmbH",
+          create_date: "2026-03-01",
           cl_currencies_id: "EUR",
           status: "CONFIRMED",
           payment_status: "PAID",
@@ -287,16 +297,70 @@ describe("createSupplierTools", () => {
             ],
           };
         }
+        if (path === "/v1/purchase_invoices/602") {
+          throw new Error("transient 503");
+        }
         throw new Error(`Unexpected GET ${path}`);
       });
 
       const tools = createSupplierTools(client);
+      // Confirmed history with reversed_vat_id: null is preserved (not overridden by foreign default)
       const res = await tools.suggest_booking.handler({ clients_id: 203 });
       const data = JSON.parse(res.content[0].text);
       expect(data.found).toBe(true);
-      expect(data.suggestion.reversed_vat_id).toBe(4);
-      expect(data.reverse_charge.source).toBe("foreign_supplier_default");
+      expect(data.suggestion.reversed_vat_id).toBeNull();
+      expect(data.reverse_charge.source).toBe("supplier_history");
       expect(client.get).toHaveBeenCalledWith("/v1/purchase_invoices/601");
+      expect(client.get).toHaveBeenCalledWith("/v1/purchase_invoices/602");
+
+      // Explicit reverse-charge phrase in the new invoice description still triggers reverse charge
+      const resWithPhrase = await tools.suggest_booking.handler({
+        clients_id: 203,
+        description: "SaaS license — VAT reverse charge",
+      });
+      const dataWithPhrase = JSON.parse(resWithPhrase.content[0].text);
+      expect(dataWithPhrase.suggestion.reversed_vat_id).toBe(4);
+      expect(dataWithPhrase.reverse_charge.source).toBe("explicit_phrase");
+    });
+
+    it("refuses auto_create when input name matches own company via /v1/invoice_info or excluded client", async () => {
+      const client = makeMockClient();
+      client.getAllPages.mockResolvedValue(fixtures.clients_pool.items);
+      client.get.mockImplementation(async (path: string) => {
+        if (path === "/v1/vat_info") return fixtures.own_vat_info;
+        if (path === "/v1/bank_accounts") return fixtures.own_bank_accounts;
+        if (path === "/v1/invoice_info") return { invoice_company_name: "My Own Company OÜ" };
+        throw new Error(`Unexpected GET ${path}`);
+      });
+
+      const tools = createSupplierTools(client);
+      const res = await tools.resolve_supplier.handler({
+        name: "My Own Company OÜ",
+        vat_no: "EE900000099",
+        auto_create: true,
+      });
+      const data = JSON.parse(res.content[0].text);
+      expect(data.status).toBe("not_found");
+      expect(data.created).toBe(false);
+      expect(data.warnings).toContain(
+        "Skipped auto_create because input name matches your own company.",
+      );
+      expect(client.post).not.toHaveBeenCalled();
+
+      // Also refuse when /v1/invoice_info fails but name matches an excluded own-company client
+      client.get.mockImplementation(async (path: string) => {
+        if (path === "/v1/vat_info") return fixtures.own_vat_info;
+        if (path === "/v1/bank_accounts") return fixtures.own_bank_accounts;
+        throw new Error("invoice_info unavailable");
+      });
+      const resExcluded = await tools.resolve_supplier.handler({
+        name: "My Own Company AS",
+        auto_create: true,
+      });
+      const dataExcluded = JSON.parse(resExcluded.content[0].text);
+      expect(dataExcluded.status).toBe("not_found");
+      expect(dataExcluded.created).toBe(false);
+      expect(client.post).not.toHaveBeenCalled();
     });
 
     it("handles no confirmed history and graceful supplier/vat_info fallback", async () => {

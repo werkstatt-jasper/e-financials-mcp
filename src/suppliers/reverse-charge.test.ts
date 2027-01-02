@@ -79,6 +79,29 @@ describe("detectReverseCharge precedence and reasons", () => {
     expect(unknownJurisdictionPhrase.reversed_vat_id).toBe(REVERSED_VAT_EU_INTRA_COMMUNITY);
     expect(unknownJurisdictionPhrase.source).toBe("explicit_phrase");
     expect(unknownJurisdictionPhrase.reason).toContain("unknown");
+
+    const domesticPhrase = detectReverseCharge({
+      text: "Consulting on VAT reverse charge rules",
+      supplierCountryCode: "EE",
+      isCompanyVatRegistered: true,
+    });
+    expect(domesticPhrase.reversed_vat_id).toBeNull();
+    expect(domesticPhrase.source).toBe("none");
+    expect(domesticPhrase.matched_phrase?.toLowerCase()).toContain("reverse charge");
+    expect(domesticPhrase.reason).toContain("domestic Estonian");
+  });
+
+  it("2b. keeps confirmed supplier history with null reversed_vat_id over foreign default", () => {
+    const res = detectReverseCharge({
+      historyReversedVatId: null,
+      hasConfirmedHistory: true,
+      text: "Hotel accommodation Berlin",
+      supplierCountryCode: "DE",
+      isCompanyVatRegistered: true,
+    });
+    expect(res.reversed_vat_id).toBeNull();
+    expect(res.source).toBe("supplier_history");
+    expect(res.reason).toContain("no reverse charge applied historically");
   });
 
   it("3. defaults foreign suppliers when company is VAT-registered", () => {

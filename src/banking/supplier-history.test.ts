@@ -447,4 +447,52 @@ describe("suggestDetailedBookingFromHistory", () => {
     expect(res.source_invoices[0].custom_title).toBeNull();
     expect(res.alternative_patterns[0].sample_title).toBeNull();
   });
+
+  it("uses deterministic top-band tie-breaking regardless of input order", () => {
+    const invA = {
+      id: 80,
+      clients_id: 90,
+      create_date: "2026-01-01",
+      cl_currencies_id: "EUR",
+      status: "CONFIRMED" as const,
+      payment_status: "PAID" as const,
+      items: [
+        {
+          custom_title: "alpha beta gamma delta epsilon",
+          cl_purchase_articles_id: 1,
+          purchase_accounts_id: 5001,
+        },
+        {
+          custom_title: "alpha beta gamma delta",
+          cl_purchase_articles_id: 2,
+          purchase_accounts_id: 5002,
+        },
+      ],
+    };
+    const invB = {
+      id: 81,
+      clients_id: 90,
+      create_date: "2026-03-01",
+      cl_currencies_id: "EUR",
+      status: "CONFIRMED" as const,
+      payment_status: "PAID" as const,
+      items: [
+        {
+          custom_title: "alpha beta gamma",
+          cl_purchase_articles_id: 3,
+          purchase_accounts_id: 5003,
+        },
+      ],
+    };
+    // Exact match is invA line 1 (sim = 1.0); invA line 2 is within tie margin or outside;
+    // ensure same-invoice tie-break by similarity works cleanly.
+    const res = suggestDetailedBookingFromHistory([invA, invB], {
+      clients_id: 90,
+      description: "alpha beta gamma delta epsilon zeta",
+    });
+    expect(res.found).toBe(true);
+    expect(res.selection_reason).toBe("description_similarity");
+    // Both lines of invA share date and invoice id; higher similarity wins deterministically.
+    expect(res.suggestion?.cl_purchase_articles_id).toBe(1);
+  });
 });

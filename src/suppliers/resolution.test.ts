@@ -95,34 +95,42 @@ describe("normalization and field readers", () => {
 });
 
 describe("own-company exclusion", () => {
-  it("extracts own VAT, reg code, and IBANs from company data", () => {
-    const own = extractOwnCompanyIdentity({ vat_number: "EE 900000099", reg_code: "90000099" }, [
-      {
-        account_name_est: "Main",
-        account_no: "EE009900009900009900",
-        iban_code: "EE00 9900 0099 0000 9900",
-      },
-      {
-        account_name_est: "Second",
-        account_no: "EE008800008800008800",
-      },
-    ]);
+  it("extracts own VAT, reg code, IBANs, and names from company data", () => {
+    const own = extractOwnCompanyIdentity(
+      { vat_number: "EE 900000099", reg_code: "90000099" },
+      [
+        {
+          account_name_est: "Main",
+          account_no: "EE009900009900009900",
+          iban_code: "EE00 9900 0099 0000 9900",
+          beneficiary_name: "My Own Company OÜ",
+        },
+        {
+          account_name_est: "Second",
+          account_no: "EE008800008800008800",
+        },
+      ],
+      { invoice_company_name: "My Own Company OÜ", company_name: "Alt Own Brand AS" },
+    );
     expect(own.vatNumbers).toEqual(["EE900000099"]);
     expect(own.regCodes).toEqual(["90000099"]);
     expect(own.ibans).toEqual(["EE009900009900009900", "EE008800008800008800"]);
+    expect(own.names).toEqual(["my own company", "alt own brand"]);
 
     expect(extractOwnCompanyIdentity(null, null)).toEqual({
       vatNumbers: [],
       regCodes: [],
       ibans: [],
+      names: [],
     });
   });
 
-  it("identifies own company clients by VAT, reg code, or IBAN", () => {
+  it("identifies own company clients by VAT, reg code, IBAN, or name", () => {
     const own = {
       vatNumbers: ["EE900000099"],
       regCodes: ["90000099"],
       ibans: ["EE009900009900009900"],
+      names: ["my own company"],
     };
     expect(isOwnCompanyClient(makeClient({ id: 1, name: "A", vat_no: "EE900000099" }), own)).toBe(
       true,
@@ -136,16 +144,18 @@ describe("own-company exclusion", () => {
         own,
       ),
     ).toBe(true);
+    expect(isOwnCompanyClient(makeClient({ id: 5, name: "My Own Company AS" }), own)).toBe(true);
     expect(isOwnCompanyClient(makeClient({ id: 4, name: "D", reg_code: "90000001" }), own)).toBe(
       false,
     );
   });
 
-  it("excludes own company from matches and warns on own-company input identifiers", () => {
+  it("excludes own company from matches and warns on own-company input identifiers and name", () => {
     const own = {
       vatNumbers: ["EE900000099"],
       regCodes: ["90000099"],
       ibans: ["EE009900009900009900"],
+      names: ["my own company"],
     };
     const clients = [
       makeClient({
@@ -177,6 +187,12 @@ describe("own-company exclusion", () => {
     expect(res.match?.id).toBe(201);
     expect(res.excluded_own_company_ids).toEqual([100]);
     expect(res.warnings).toHaveLength(3);
+
+    const ownNameOnly = resolveSupplierMatch({ name: "My Own Company OÜ" }, clients, own);
+    expect(ownNameOnly.status).toBe("not_found");
+    expect(ownNameOnly.warnings).toContain(
+      "Ignored input name because it matches your own company.",
+    );
   });
 });
 
@@ -249,8 +265,6 @@ describe("resolveSupplierMatch precedence and thresholds", () => {
 
     const byName = resolveSupplierMatch(
       {
-        reg_code: "99999999",
-        vat_no: "EE999999999",
         iban: "EE009999999999999999",
         name: "Keskus Kontor OÜ",
       },
@@ -258,6 +272,23 @@ describe("resolveSupplierMatch precedence and thresholds", () => {
     );
     expect(byName).toMatchObject({ status: "matched", method: "name", confidence: 1 });
     expect(byName.match?.id).toBe(4);
+
+    // Conflicting reg_code or vat_no downgrades a fuzzy name match to ambiguous with warnings
+    const conflictingIds = resolveSupplierMatch(
+      {
+        reg_code: "99999999",
+        vat_no: "EE999999999",
+        name: "Reg Match OÜ",
+      },
+      pool,
+    );
+    expect(conflictingIds.status).toBe("ambiguous");
+    expect(conflictingIds.method).toBe("name");
+    expect(conflictingIds.match).toBeNull();
+    expect(conflictingIds.candidates[0].client.id).toBe(1);
+    expect(conflictingIds.warnings).toHaveLength(2);
+    expect(conflictingIds.warnings[0]).toContain("conflicts with name-matched client #1");
+    expect(conflictingIds.warnings[1]).toContain("conflicts with name-matched client #1");
   });
 
   it("returns ambiguous when multiple clients share an exact identifier", () => {

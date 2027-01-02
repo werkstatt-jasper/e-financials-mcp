@@ -20,6 +20,8 @@ export type ReverseChargeSource =
 export interface ReverseChargeInput {
   /** reversed_vat_id from the winning confirmed purchase-invoice history line, if any. */
   historyReversedVatId?: number | null;
+  /** True when the supplier has confirmed purchase-invoice history (even if reversed_vat_id was null). */
+  hasConfirmedHistory?: boolean;
   /** Invoice description or extracted text to scan for explicit reverse-charge wording. */
   text?: string | null;
   /** Supplier country code (2-letter ISO or 3-letter RIK code). */
@@ -177,9 +179,17 @@ export function detectReverseCharge(input: ReverseChargeInput): ReverseChargeDec
     input.supplierVatNo,
   );
 
-  // 2. Explicit reverse-charge phrase in text
+  // 2. Explicit reverse-charge phrase in text (never apply cross-border KMD 4/7 to domestic EE suppliers)
   const phrase = matchReverseChargePhrase(input.text);
   if (phrase) {
+    if (jurisdiction === "EE") {
+      return {
+        reversed_vat_id: null,
+        source: "none",
+        matched_phrase: phrase,
+        reason: `Matched reverse-charge phrase "${phrase}" in text, but supplier is domestic Estonian (${code}); cross-border KMD line 4/7 reverse charge does not apply.`,
+      };
+    }
     const reversedVatId =
       jurisdiction === "NON_EU" ? REVERSED_VAT_NON_EU : REVERSED_VAT_EU_INTRA_COMMUNITY;
     const label =
@@ -187,7 +197,7 @@ export function detectReverseCharge(input: ReverseChargeInput): ReverseChargeDec
         ? `non-EU supplier (${code}) -> KMD line 7`
         : jurisdiction === "EU"
           ? `EU supplier (${code}) -> KMD line 4`
-          : `supplier jurisdiction ${jurisdiction.toLowerCase()} -> defaulted to KMD line 4`;
+          : "supplier jurisdiction unknown -> defaulted to KMD line 4";
     return {
       reversed_vat_id: reversedVatId,
       source: "explicit_phrase",
@@ -196,7 +206,17 @@ export function detectReverseCharge(input: ReverseChargeInput): ReverseChargeDec
     };
   }
 
-  // 3. Foreign-supplier default when company is VAT-registered
+  // Confirmed history without reverse charge outranks foreign-supplier defaults.
+  if (input.hasConfirmedHistory) {
+    return {
+      reversed_vat_id: null,
+      source: "supplier_history",
+      reason:
+        "Kept reversed_vat_id=null from confirmed supplier invoice history (no reverse charge applied historically).",
+    };
+  }
+
+  // 3. Foreign-supplier default when company is VAT-registered and no confirmed history exists
   if (input.isCompanyVatRegistered) {
     if (jurisdiction === "EU") {
       return {

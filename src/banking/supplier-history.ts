@@ -273,6 +273,7 @@ export function suggestDetailedBookingFromHistory(
   if (lines.length === 0) {
     const reverseCharge = detectReverseCharge({
       historyReversedVatId: null,
+      hasConfirmedHistory: false,
       text: queryDescription,
       supplierCountryCode: options.supplierCountryCode,
       supplierVatNo: options.supplierVatNo,
@@ -300,21 +301,26 @@ export function suggestDetailedBookingFromHistory(
         line.similarity !== null && line.similarity >= DESCRIPTION_SIMILARITY_THRESHOLD,
     );
     if (matching.length > 0) {
-      matching.sort((a, b) => {
-        const simDiff = b.similarity - a.similarity;
-        if (Math.abs(simDiff) > DESCRIPTION_TIE_MARGIN) {
-          return simDiff;
-        }
+      const maxSim = Math.max(...matching.map((line) => line.similarity));
+      const topBand = matching.filter((line) => maxSim - line.similarity <= DESCRIPTION_TIE_MARGIN);
+      topBand.sort((a, b) => {
         const dateCmp = (b.date ?? "").localeCompare(a.date ?? "");
-        return dateCmp !== 0 ? dateCmp : b.invoice.id - a.invoice.id;
+        if (dateCmp !== 0) {
+          return dateCmp;
+        }
+        if (b.invoice.id !== a.invoice.id) {
+          return b.invoice.id - a.invoice.id;
+        }
+        return b.similarity - a.similarity;
       });
-      winner = matching[0];
+      winner = topBand[0];
       selectionReason = "description_similarity";
     }
   }
 
   const reverseCharge = detectReverseCharge({
     historyReversedVatId: winner.treatment.reversed_vat_id,
+    hasConfirmedHistory: true,
     text: queryDescription,
     supplierCountryCode: options.supplierCountryCode,
     supplierVatNo: options.supplierVatNo,

@@ -10,12 +10,16 @@ import {
   type ClientRecord,
   DEFAULT_FUZZY_NAME_THRESHOLD,
   extractOwnCompanyIdentity,
+  isOwnCompanyName,
   normalizeCode,
+  normalizeIban,
+  normalizeVatNo,
   type OwnCompanyIdentity,
   readClientCountryCode,
   readClientRegCode,
   readClientVatNo,
   resolveSupplierMatch,
+  stripLegalForms,
 } from "../suppliers/resolution.js";
 import type { BankAccounts, VatInfo } from "../types/accounts.js";
 import type { Client } from "../types/clients.js";
@@ -31,6 +35,7 @@ import { buildCreateClientApiParams } from "./clients.js";
 
 const DEFAULT_HISTORY_INVOICES = 10;
 const MAX_HISTORY_INVOICES = 25;
+const HYDRATE_CONCURRENCY = 5;
 
 const resolveSupplierSchema = z
   .object({
@@ -73,9 +78,12 @@ const suggestBookingSchema = z.object({
 });
 
 async function loadOwnCompanyIdentity(client: EFinancialsClient): Promise<OwnCompanyIdentity> {
-  const [vatResult, bankResult] = await Promise.allSettled([
+  const [vatResult, bankResult, invoiceInfoResult] = await Promise.allSettled([
     client.get<VatInfo>("/v1/vat_info"),
     client.get<BankAccounts>("/v1/bank_accounts"),
+    client.get<{ invoice_company_name?: string | null; company_name?: string | null }>(
+      "/v1/invoice_info",
+    ),
   ]);
 
   const vatInfo =
@@ -100,7 +108,15 @@ async function loadOwnCompanyIdentity(client: EFinancialsClient): Promise<OwnCom
     }
   }
 
-  return extractOwnCompanyIdentity(vatInfo, bankAccounts);
+  const invoiceInfo =
+    invoiceInfoResult.status === "fulfilled"
+      ? (invoiceInfoResult.value as unknown as {
+          invoice_company_name?: string | null;
+          company_name?: string | null;
+        })
+      : null;
+
+  return extractOwnCompanyIdentity(vatInfo, bankAccounts, invoiceInfo);
 }
 
 function invoiceDateKey(inv: PurchaseInvoiceWithItems): string {
@@ -111,23 +127,39 @@ async function hydratePurchaseInvoiceItems(
   client: EFinancialsClient,
   invoices: PurchaseInvoiceWithItems[],
 ): Promise<PurchaseInvoiceWithItems[]> {
-  return Promise.all(
-    invoices.map(async (inv) => {
+  const results: PurchaseInvoiceWithItems[] = new Array(invoices.length);
+  let next = 0;
+
+  async function worker(): Promise<void> {
+    while (next < invoices.length) {
+      const idx = next++;
+      const inv = invoices[idx];
       if (Array.isArray(inv.items) && inv.items.length > 0) {
-        return inv;
+        results[idx] = inv;
+        continue;
       }
-      const detail = (await client.get<PurchaseInvoiceWithItems>(
-        `/v1/purchase_invoices/${inv.id}`,
-      )) as unknown as PurchaseInvoiceWithItems;
-      return {
-        ...inv,
-        ...detail,
-        id: inv.id,
-        clients_id: detail.clients_id ?? inv.clients_id,
-        status: detail.status ?? inv.status,
-      };
-    }),
+      try {
+        const detail = (await client.get<PurchaseInvoiceWithItems>(
+          `/v1/purchase_invoices/${inv.id}`,
+        )) as unknown as PurchaseInvoiceWithItems;
+        results[idx] = {
+          ...inv,
+          ...detail,
+          id: inv.id,
+          clients_id: detail.clients_id ?? inv.clients_id,
+          status: detail.status ?? inv.status,
+        };
+      } catch {
+        results[idx] = inv;
+      }
+    }
+  }
+
+  const workers = Array.from({ length: Math.min(HYDRATE_CONCURRENCY, invoices.length) }, () =>
+    worker(),
   );
+  await Promise.all(workers);
+  return results;
 }
 
 export function createSupplierTools(client: EFinancialsClient) {
@@ -226,16 +258,45 @@ export function createSupplierTools(client: EFinancialsClient) {
           if (!args.name?.trim()) {
             throw new Error("auto_create requires a non-empty name");
           }
+          const normalizedInputName = stripLegalForms(args.name);
+          const excludedOwnSet = new Set(resolved.excluded_own_company_ids);
+          const matchesExcludedOwnClient =
+            normalizedInputName !== "" &&
+            clients.some(
+              (c) => excludedOwnSet.has(c.id) && stripLegalForms(c.name) === normalizedInputName,
+            );
+          if (isOwnCompanyName(args.name, own) || matchesExcludedOwnClient) {
+            return {
+              content: [
+                {
+                  type: "text" as const,
+                  text: JSON.stringify(
+                    {
+                      ...resolved,
+                      warnings: [
+                        ...resolved.warnings,
+                        "Skipped auto_create because input name matches your own company.",
+                      ],
+                      created: false,
+                    },
+                    null,
+                    2,
+                  ),
+                },
+              ],
+            };
+          }
+
           const safeRegCode =
             args.reg_code && !own.regCodes.includes(normalizeCode(args.reg_code))
               ? args.reg_code
               : undefined;
           const safeVatNo =
-            args.vat_no && !own.vatNumbers.includes(normalizeCode(args.vat_no))
+            args.vat_no && !own.vatNumbers.includes(normalizeVatNo(args.vat_no))
               ? args.vat_no
               : undefined;
           const safeIban =
-            args.iban && !own.ibans.includes(normalizeCode(args.iban)) ? args.iban : undefined;
+            args.iban && !own.ibans.includes(normalizeIban(args.iban)) ? args.iban : undefined;
 
           const apiParams = buildCreateClientApiParams({
             name: args.name.trim(),

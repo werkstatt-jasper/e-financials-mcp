@@ -13,6 +13,7 @@ export interface OwnCompanyIdentity {
   vatNumbers: string[];
   regCodes: string[];
   ibans: string[];
+  names?: string[];
 }
 
 export interface SupplierResolveInput {
@@ -214,14 +215,16 @@ export function nameSimilarity(a: string | null | undefined, b: string | null | 
   return Math.round(Math.max(levScore, containmentScore) * 10_000) / 10_000;
 }
 
-/** Build own-company identifiers from /v1/vat_info and /v1/bank_accounts data. */
+/** Build own-company identifiers from /v1/vat_info, /v1/bank_accounts, and /v1/invoice_info data. */
 export function extractOwnCompanyIdentity(
   vatInfo?: (Partial<VatInfo> & { reg_code?: string | null; code?: string | null }) | null,
   bankAccounts?: BankAccounts[] | null,
+  invoiceInfo?: { invoice_company_name?: string | null; company_name?: string | null } | null,
 ): OwnCompanyIdentity {
   const vatSet = new Set<string>();
   const regSet = new Set<string>();
   const ibanSet = new Set<string>();
+  const nameSet = new Set<string>();
 
   const vat = normalizeVatNo(vatInfo?.vat_number);
   if (vat) {
@@ -236,16 +239,36 @@ export function extractOwnCompanyIdentity(
     if (iban) {
       ibanSet.add(iban);
     }
+    const beneficiary = stripLegalForms(acc.beneficiary_name);
+    if (beneficiary) {
+      nameSet.add(beneficiary);
+    }
+  }
+  for (const rawName of [invoiceInfo?.invoice_company_name, invoiceInfo?.company_name]) {
+    const normalized = stripLegalForms(rawName);
+    if (normalized) {
+      nameSet.add(normalized);
+    }
   }
 
   return {
     vatNumbers: [...vatSet],
     regCodes: [...regSet],
     ibans: [...ibanSet],
+    names: [...nameSet],
   };
 }
 
-/** True when a client record matches the user's own company by VAT, registry code, or IBAN. */
+/** True when a name matches the user's own company name after stripping legal forms. */
+export function isOwnCompanyName(
+  name: string | null | undefined,
+  own: OwnCompanyIdentity,
+): boolean {
+  const normalized = stripLegalForms(name);
+  return Boolean(normalized && own.names?.includes(normalized));
+}
+
+/** True when a client record matches the user's own company by VAT, registry code, IBAN, or name. */
 export function isOwnCompanyClient(client: ClientRecord, own: OwnCompanyIdentity): boolean {
   const vat = normalizeVatNo(readClientVatNo(client));
   if (vat && own.vatNumbers.includes(vat)) {
@@ -257,6 +280,9 @@ export function isOwnCompanyClient(client: ClientRecord, own: OwnCompanyIdentity
   }
   const iban = normalizeIban(readClientIban(client));
   if (iban && own.ibans.includes(iban)) {
+    return true;
+  }
+  if (isOwnCompanyName(client.name, own)) {
     return true;
   }
   return false;
@@ -384,51 +410,63 @@ export function resolveSupplierMatch(
   // 4. Fuzzy name
   const threshold = input.name_threshold ?? DEFAULT_FUZZY_NAME_THRESHOLD;
   if (input.name?.trim()) {
-    const scored: SupplierCandidate[] = [];
-    for (const c of eligible) {
-      const score = nameSimilarity(input.name, c.name);
-      if (score >= threshold) {
-        scored.push({ client: c, method: "name", score });
+    if (isOwnCompanyName(input.name, own)) {
+      warnings.push("Ignored input name because it matches your own company.");
+    } else {
+      const scored: SupplierCandidate[] = [];
+      for (const c of eligible) {
+        const score = nameSimilarity(input.name, c.name);
+        if (score >= threshold) {
+          scored.push({ client: c, method: "name", score });
+        }
       }
-    }
-    scored.sort(compareCandidates);
+      scored.sort(compareCandidates);
 
-    if (scored.length === 1) {
-      return {
-        status: "matched",
-        method: "name",
-        confidence: scored[0].score,
-        match: scored[0].client,
-        candidates: scored,
-        excluded_own_company_ids: excludedOwnIds,
-        warnings,
-      };
-    }
+      if (scored.length > 0) {
+        const top = scored[0];
+        const topCandidates = scored.slice(0, 5);
+        const closeRunnerUp =
+          scored.length > 1 && top.score - scored[1].score < NAME_AMBIGUITY_MARGIN;
 
-    if (scored.length > 1) {
-      const top = scored[0];
-      const second = scored[1];
-      const topCandidates = scored.slice(0, 5);
-      if (top.score - second.score < NAME_AMBIGUITY_MARGIN) {
+        let idConflict = false;
+        if (!closeRunnerUp) {
+          const clientReg = normalizeCode(readClientRegCode(top.client));
+          if (regCode && !own.regCodes.includes(regCode) && clientReg && clientReg !== regCode) {
+            warnings.push(
+              `Input reg_code "${regCode}" conflicts with name-matched client #${top.client.id} ("${top.client.name}", reg_code "${clientReg}").`,
+            );
+            idConflict = true;
+          }
+          const clientVat = normalizeVatNo(readClientVatNo(top.client));
+          if (vatNo && !own.vatNumbers.includes(vatNo) && clientVat && clientVat !== vatNo) {
+            warnings.push(
+              `Input vat_no "${vatNo}" conflicts with name-matched client #${top.client.id} ("${top.client.name}", vat_no "${clientVat}").`,
+            );
+            idConflict = true;
+          }
+        }
+
+        if (closeRunnerUp || idConflict) {
+          return {
+            status: "ambiguous",
+            method: "name",
+            confidence: top.score,
+            match: null,
+            candidates: topCandidates,
+            excluded_own_company_ids: excludedOwnIds,
+            warnings,
+          };
+        }
         return {
-          status: "ambiguous",
+          status: "matched",
           method: "name",
           confidence: top.score,
-          match: null,
+          match: top.client,
           candidates: topCandidates,
           excluded_own_company_ids: excludedOwnIds,
           warnings,
         };
       }
-      return {
-        status: "matched",
-        method: "name",
-        confidence: top.score,
-        match: top.client,
-        candidates: topCandidates,
-        excluded_own_company_ids: excludedOwnIds,
-        warnings,
-      };
     }
   }
 
