@@ -32,6 +32,8 @@ export interface SalesInvoice {
   cl_currencies_id: string;
   status: "PROJECT" | "CONFIRMED" | "VOID";
   payment_status: "NOT_PAID" | "PARTIALLY_PAID" | "PAID" | null;
+  base_document_files_id?: number | null;
+  files_id?: number | null;
   rows?: InvoiceRow[];
   // Legacy aliases (not returned by the live API)
   invoice_no?: string;
@@ -68,6 +70,7 @@ export interface PurchaseInvoice {
   settlements?: number[] | null;
   paid_in_cash?: boolean | null;
   bank_ref_number?: string | null;
+  base_document_files_id?: number | null;
   // Legacy aliases (not returned by the live API)
   invoice_no?: string;
   supplier_name?: string;

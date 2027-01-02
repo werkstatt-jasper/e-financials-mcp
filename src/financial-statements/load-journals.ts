@@ -58,7 +58,7 @@ function hasPostings(journal: Journal): boolean {
  */
 export async function fetchAllJournalListPages(
   client: EFinancialsClient,
-  params?: { start_date?: string; end_date?: string },
+  params?: { start_date?: string; end_date?: string; operation_type?: string },
   options: { maxPages?: number } = {},
 ): Promise<Journal[]> {
   const maxPages = Math.max(1, Math.floor(options.maxPages ?? journalListMaxPagesFromEnv()));

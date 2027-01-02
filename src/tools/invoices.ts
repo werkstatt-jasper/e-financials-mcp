@@ -1,5 +1,10 @@
 import { z } from "zod";
 import type { EFinancialsClient } from "../client.js";
+import {
+  attachEntityDocument,
+  deleteEntityDocument,
+  getEntityDocument,
+} from "../documents/document-user.js";
 import { assertCashAccountsDimensionWritable } from "../invoices/cash-accounts-dimension.js";
 import {
   buildPurchaseInvoiceLineItem,
@@ -37,7 +42,6 @@ import {
   rowsNeedProductLookup,
 } from "../invoices/sales-invoice-rows.js";
 import { validateInvoiceData } from "../invoices/validate-invoice-data.js";
-import { resolveFileInput } from "../resolve-file-input.js";
 import type { PurchaseArticle } from "../types/accounts.js";
 import type {
   CreatePurchaseInvoiceParams,
@@ -1430,7 +1434,7 @@ export function createInvoiceTools(client: EFinancialsClient) {
       },
       handler: async (params: unknown) => {
         const args = parseToolArgs(invoiceIdSchema, params);
-        const response = await client.get<ApiFile>(`/v1/sale_invoices/${args.id}/document_user`);
+        const response = await getEntityDocument(client, "sale_invoice", args.id);
         return {
           content: [
             {
@@ -1467,29 +1471,19 @@ export function createInvoiceTools(client: EFinancialsClient) {
       },
       handler: async (params: unknown) => {
         const args = parseToolArgs(uploadSalesInvoiceUserFileSchema, params);
-        const { buffer, filename } = await resolveFileInput(args.file_path, {
-          filename: args.filename,
-        });
-        const base64Content = buffer.toString("base64");
-
-        const response = await client.put(`/v1/sale_invoices/${args.id}/document_user`, {
-          name: filename,
-          contents: base64Content,
-        });
+        const { message, response } = await attachEntityDocument(
+          client,
+          "sale_invoice",
+          args.id,
+          args.file_path,
+          { filename: args.filename },
+        );
 
         return {
           content: [
             {
               type: "text" as const,
-              text: JSON.stringify(
-                {
-                  success: true,
-                  message: `File "${filename}" uploaded to sales invoice ${args.id}`,
-                  response,
-                },
-                null,
-                2,
-              ),
+              text: JSON.stringify({ success: true, message, response }, null, 2),
             },
           ],
         };
@@ -1510,7 +1504,7 @@ export function createInvoiceTools(client: EFinancialsClient) {
       },
       handler: async (params: unknown) => {
         const args = parseToolArgs(invoiceIdSchema, params);
-        const response = await client.delete(`/v1/sale_invoices/${args.id}/document_user`);
+        const response = await deleteEntityDocument(client, "sale_invoice", args.id);
         return {
           content: [
             {
@@ -1953,9 +1947,7 @@ export function createInvoiceTools(client: EFinancialsClient) {
       },
       handler: async (params: unknown) => {
         const args = parseToolArgs(invoiceIdSchema, params);
-        const response = await client.get<ApiFile>(
-          `/v1/purchase_invoices/${args.id}/document_user`,
-        );
+        const response = await getEntityDocument(client, "purchase_invoice", args.id);
         return {
           content: [
             {
@@ -1981,7 +1973,7 @@ export function createInvoiceTools(client: EFinancialsClient) {
       },
       handler: async (params: unknown) => {
         const args = parseToolArgs(invoiceIdSchema, params);
-        const response = await client.delete(`/v1/purchase_invoices/${args.id}/document_user`);
+        const response = await deleteEntityDocument(client, "purchase_invoice", args.id);
         return {
           content: [
             {
@@ -2018,32 +2010,19 @@ export function createInvoiceTools(client: EFinancialsClient) {
       },
       handler: async (params: unknown) => {
         const args = parseToolArgs(uploadPurchaseInvoiceFileSchema, params);
-        const { buffer, filename } = await resolveFileInput(args.file_path, {
-          filename: args.filename,
-        });
-        const base64Content = buffer.toString("base64");
-
-        const response = await client.put(
-          `/v1/purchase_invoices/${args.invoice_id}/document_user`,
-          {
-            name: filename,
-            contents: base64Content,
-          },
+        const { message, response } = await attachEntityDocument(
+          client,
+          "purchase_invoice",
+          args.invoice_id,
+          args.file_path,
+          { filename: args.filename },
         );
 
         return {
           content: [
             {
               type: "text" as const,
-              text: JSON.stringify(
-                {
-                  success: true,
-                  message: `File "${filename}" uploaded to purchase invoice ${args.invoice_id}`,
-                  response,
-                },
-                null,
-                2,
-              ),
+              text: JSON.stringify({ success: true, message, response }, null, 2),
             },
           ],
         };

@@ -23,6 +23,8 @@ export interface Transaction {
   is_deleted: boolean;
   currency_rate: number;
   base_amount: number;
+  transactions_files_id?: number | null;
+  uploaded_files_id?: number | null;
 }
 
 export interface ListTransactionsParams {
