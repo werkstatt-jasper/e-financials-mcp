@@ -8,8 +8,12 @@ export const EXACT_AMOUNT_TOLERANCE = 0.01;
 export const DEFAULT_AMOUNT_TOLERANCE = 1.0;
 export const DEFAULT_DATE_WINDOW_DAYS = 7;
 export const MAX_DATE_WINDOW_DAYS = 90;
+/** Minimum search window (days each side) so same-number duplicates outside a tight date window are still caught. */
+export const NUMBER_MATCH_WINDOW_DAYS = 90;
 
 export type DuplicateMatchLevel = "exact" | "likely" | "possible";
+
+type ClientWithRawCode = Client & { code?: string | null };
 
 export interface DuplicateCandidate {
   level: DuplicateMatchLevel;
@@ -33,6 +37,7 @@ export interface DetectDuplicatePurchaseInvoiceInput {
   invoice_number: string;
   gross_amount: number;
   invoice_date: string;
+  currency?: string;
   amount_tolerance?: number;
   date_window_days?: number;
 }
@@ -42,6 +47,7 @@ export interface DetectDuplicatePurchaseInvoiceResult {
   highest_level: DuplicateMatchLevel | null;
   candidate_count: number;
   checked_count: number;
+  warnings: string[];
   query: {
     clients_id: number | null;
     supplier_name: string | null;
@@ -50,10 +56,15 @@ export interface DetectDuplicatePurchaseInvoiceResult {
     normalized_invoice_number: string;
     gross_amount: number;
     invoice_date: string;
+    currency: string | null;
     amount_tolerance: number;
     date_window_days: number;
   };
   candidates: DuplicateCandidate[];
+}
+
+function normalizeRegCode(value: string | null | undefined): string {
+  return (value ?? "").replace(/[\s-]+/g, "").toUpperCase();
 }
 
 /**
@@ -123,6 +134,7 @@ export function evaluateDuplicateCandidate(
     normalizedInvoiceNumber: string;
     grossAmount: number;
     invoiceDate: string;
+    currency?: string | null;
     amountTolerance: number;
     dateWindowDays: number;
   },
@@ -135,14 +147,13 @@ export function evaluateDuplicateCandidate(
   if (!invDate) {
     return null;
   }
-  const dateDiffDays = diffYmdDays(invDate, params.invoiceDate);
-  if (dateDiffDays > params.dateWindowDays) {
-    return null;
-  }
 
   if (!supplierMatches(invoice, params.resolvedClientIds, params.normalizedSupplierName)) {
     return null;
   }
+
+  const dateDiffDays = diffYmdDays(invDate, params.invoiceDate);
+  const withinDateWindow = dateDiffDays <= params.dateWindowDays;
 
   const invNumber = invoice.number ?? invoice.invoice_no ?? null;
   const invNumberTrimLower = (invNumber ?? "").trim().toLowerCase();
@@ -157,19 +168,31 @@ export function evaluateDuplicateCandidate(
     invNumberNorm === params.normalizedInvoiceNumber;
   const numberMatches = exactNumber || normalizedNumber;
 
+  if (!withinDateWindow && !numberMatches) {
+    return null;
+  }
+
+  const queryCurrency = (params.currency ?? "").trim().toUpperCase();
+  const invCurrency = invoice.cl_currencies_id.trim().toUpperCase();
+  const currencyMismatch = Boolean(queryCurrency && invCurrency && queryCurrency !== invCurrency);
+
   const invAmount = roundMoney(invoice.gross_price ?? invoice.total_amount ?? 0);
   const amountDiff = roundMoney(Math.abs(invAmount - params.grossAmount));
-  const exactAmount = amountDiff <= EXACT_AMOUNT_TOLERANCE;
-  const nearAmount = !exactAmount && amountDiff <= params.amountTolerance;
+  const exactAmount = !currencyMismatch && amountDiff <= EXACT_AMOUNT_TOLERANCE;
+  const nearAmount = !currencyMismatch && !exactAmount && amountDiff <= params.amountTolerance;
   const exactDate = dateDiffDays === 0;
 
   let level: DuplicateMatchLevel | null = null;
-  if (numberMatches && exactAmount && exactDate) {
-    level = "exact";
-  } else if ((numberMatches && (exactAmount || nearAmount)) || (exactAmount && exactDate)) {
-    level = "likely";
-  } else if (numberMatches || exactAmount || nearAmount) {
-    level = "possible";
+  if (withinDateWindow) {
+    if (numberMatches && exactAmount && exactDate) {
+      level = "exact";
+    } else if ((numberMatches && (exactAmount || nearAmount)) || (exactAmount && exactDate)) {
+      level = "likely";
+    } else if (numberMatches || exactAmount || nearAmount) {
+      level = "possible";
+    }
+  } else {
+    level = exactAmount || nearAmount ? "likely" : "possible";
   }
 
   if (!level) {
@@ -187,10 +210,15 @@ export function evaluateDuplicateCandidate(
   } else if (nearAmount) {
     reasons.push("near_amount");
   }
+  if (currencyMismatch) {
+    reasons.push("different_currency");
+  }
   if (exactDate) {
     reasons.push("exact_date");
-  } else {
+  } else if (withinDateWindow) {
     reasons.push("within_date_window");
+  } else {
+    reasons.push("outside_date_window");
   }
 
   return {
@@ -218,25 +246,56 @@ export async function detectDuplicatePurchaseInvoice(
     input.date_window_days ?? DEFAULT_DATE_WINDOW_DAYS,
     MAX_DATE_WINDOW_DAYS,
   );
+  const normalizedCurrency = input.currency?.trim().toUpperCase() || null;
   const normalizedNumber = normalizeInvoiceNumber(input.invoice_number);
   const normalizedSupplierName = normalizeName(input.supplier_name);
   const resolvedClientIds = new Set<number>();
+  const warnings: string[] = [];
+
   if (input.clients_id !== undefined) {
     resolvedClientIds.add(input.clients_id);
   }
 
   if (input.supplier_reg_code && resolvedClientIds.size === 0) {
-    const regNorm = input.supplier_reg_code.trim().toLowerCase();
-    const clients = await client.getAllPages<Client>("/v1/clients");
+    const regNorm = normalizeRegCode(input.supplier_reg_code);
+    const clients = await client.getAllPages<ClientWithRawCode>("/v1/clients");
     for (const c of clients) {
-      if ((c.reg_code ?? "").trim().toLowerCase() === regNorm) {
+      if (normalizeRegCode(c.reg_code ?? c.code) === regNorm) {
         resolvedClientIds.add(c.id);
+      }
+    }
+    if (resolvedClientIds.size === 0) {
+      warnings.push(
+        `No existing client matched supplier_reg_code "${input.supplier_reg_code.trim()}".`,
+      );
+      if (!normalizedSupplierName) {
+        return {
+          has_duplicates: false,
+          highest_level: null,
+          candidate_count: 0,
+          checked_count: 0,
+          warnings,
+          query: {
+            clients_id: null,
+            supplier_name: null,
+            supplier_reg_code: input.supplier_reg_code,
+            invoice_number: input.invoice_number,
+            normalized_invoice_number: normalizedNumber,
+            gross_amount: roundMoney(input.gross_amount),
+            invoice_date: input.invoice_date,
+            currency: normalizedCurrency,
+            amount_tolerance: amountTolerance,
+            date_window_days: dateWindowDays,
+          },
+          candidates: [],
+        };
       }
     }
   }
 
-  const startDate = shiftYmdDays(input.invoice_date, -dateWindowDays);
-  const endDate = shiftYmdDays(input.invoice_date, dateWindowDays);
+  const fetchWindowDays = Math.max(dateWindowDays, NUMBER_MATCH_WINDOW_DAYS);
+  const startDate = shiftYmdDays(input.invoice_date, -fetchWindowDays);
+  const endDate = shiftYmdDays(input.invoice_date, fetchWindowDays);
   const listParams: Record<string, string | number | boolean | undefined> = {
     start_date: startDate,
     end_date: endDate,
@@ -256,6 +315,7 @@ export async function detectDuplicatePurchaseInvoice(
       normalizedInvoiceNumber: normalizedNumber,
       grossAmount: input.gross_amount,
       invoiceDate: input.invoice_date,
+      currency: normalizedCurrency,
       amountTolerance,
       dateWindowDays,
     });
@@ -277,6 +337,7 @@ export async function detectDuplicatePurchaseInvoice(
     highest_level: candidates[0]?.level ?? null,
     candidate_count: candidates.length,
     checked_count: invoices.length,
+    warnings,
     query: {
       clients_id: input.clients_id ?? null,
       supplier_name: input.supplier_name ?? null,
@@ -285,6 +346,7 @@ export async function detectDuplicatePurchaseInvoice(
       normalized_invoice_number: normalizedNumber,
       gross_amount: roundMoney(input.gross_amount),
       invoice_date: input.invoice_date,
+      currency: normalizedCurrency,
       amount_tolerance: amountTolerance,
       date_window_days: dateWindowDays,
     },

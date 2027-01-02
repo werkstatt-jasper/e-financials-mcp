@@ -182,15 +182,43 @@ describe("find_missing_documents", () => {
     vi.mocked(client.getAllPages).mockImplementation(async (path: string) => {
       if (path === "/v1/purchase_invoices") return fixture.audit_purchase_invoices as never;
       if (path === "/v1/sale_invoices") return fixture.audit_sale_invoices as never;
-      if (path === "/v1/journals") return fixture.audit_journals as never;
       if (path === "/v1/transactions") return fixture.audit_transactions as never;
       return [] as never;
+    });
+    vi.mocked(client.get).mockImplementation(async (path: string) => {
+      if (path === "/v1/journals") {
+        return {
+          items: [
+            ...fixture.audit_journals,
+            // Auto-generated invoice journal must be skipped by default
+            {
+              id: 3099,
+              effective_date: "2026-02-12",
+              title: "Auto purchase journal",
+              operation_type: "PURCHASE_INVOICE",
+              registered: true,
+              is_deleted: false,
+              base_document_files_id: null,
+            },
+          ],
+          current_page: 1,
+          total_pages: 1,
+        } as never;
+      }
+      return {} as never;
     });
     const tools = createDocumentTools(client);
 
     const result = await tools.find_missing_documents.handler({
       start_date: "2026-02-01",
       end_date: "2026-02-28",
+    });
+
+    expect(client.get).toHaveBeenCalledWith("/v1/journals", {
+      start_date: "2026-02-01",
+      end_date: "2026-02-28",
+      operation_type: "ENTRY",
+      page: 1,
     });
 
     const data = parseToolJson(result) as {
@@ -268,27 +296,6 @@ describe("find_missing_documents", () => {
     vi.mocked(client.getAllPages).mockImplementation(async (path: string) => {
       if (path === "/v1/purchase_invoices") return fixture.audit_purchase_invoices as never;
       if (path === "/v1/sale_invoices") return fixture.audit_sale_invoices as never;
-      if (path === "/v1/journals") {
-        return [
-          ...fixture.audit_journals,
-          {
-            id: 3003,
-            effective_date: "2026-02-21",
-            title: "Draft journal",
-            registered: false,
-            is_deleted: false,
-            base_document_files_id: null,
-          },
-          {
-            id: 3004,
-            effective_date: "2026-02-21",
-            title: "Deleted journal",
-            registered: true,
-            is_deleted: true,
-            base_document_files_id: null,
-          },
-        ] as never;
-      }
       if (path === "/v1/transactions") {
         return [
           ...fixture.audit_transactions,
@@ -313,6 +320,34 @@ describe("find_missing_documents", () => {
         ] as never;
       }
       return [] as never;
+    });
+    vi.mocked(client.get).mockImplementation(async (path: string) => {
+      if (path === "/v1/journals") {
+        return {
+          items: [
+            ...fixture.audit_journals,
+            {
+              id: 3003,
+              effective_date: "2026-02-21",
+              title: "Draft journal",
+              registered: false,
+              is_deleted: false,
+              base_document_files_id: null,
+            },
+            {
+              id: 3004,
+              effective_date: "2026-02-21",
+              title: "Deleted journal",
+              registered: true,
+              is_deleted: true,
+              base_document_files_id: null,
+            },
+          ],
+          current_page: 1,
+          total_pages: 1,
+        } as never;
+      }
+      return {} as never;
     });
     const tools = createDocumentTools(client);
 
@@ -499,22 +534,6 @@ describe("find_missing_documents", () => {
           },
         ] as never;
       }
-      if (path === "/v1/journals") {
-        return [
-          {
-            id: 31,
-            effective_date: "2026-02-10",
-            registered: true,
-            base_document_files_id: null,
-          },
-          {
-            id: 32,
-            effective_date: "2026-03-10",
-            registered: true,
-            base_document_files_id: null,
-          },
-        ] as never;
-      }
       if (path === "/v1/transactions") {
         return [
           {
@@ -529,6 +548,29 @@ describe("find_missing_documents", () => {
         ] as never;
       }
       return [] as never;
+    });
+    vi.mocked(client.get).mockImplementation(async (path: string) => {
+      if (path === "/v1/journals") {
+        return {
+          items: [
+            {
+              id: 31,
+              effective_date: "2026-02-10",
+              registered: true,
+              base_document_files_id: null,
+            },
+            {
+              id: 32,
+              effective_date: "2026-03-10",
+              registered: true,
+              base_document_files_id: null,
+            },
+          ],
+          current_page: 1,
+          total_pages: 1,
+        } as never;
+      }
+      return {} as never;
     });
 
     const tools = createDocumentTools(client);
@@ -647,6 +689,101 @@ describe("find_missing_documents", () => {
       expect.objectContaining({ id: 903, amount: 0, number: null }),
     ]);
   });
+
+  it("supports include_system_journals, max_detail_fetches=0, detail errors, and journal pagination truncation", async () => {
+    const client = createMockClient();
+    vi.mocked(client.get).mockResolvedValueOnce({
+      items: [
+        {
+          id: 3100,
+          effective_date: "2026-02-15",
+          operation_type: "PURCHASE_INVOICE",
+          registered: true,
+          base_document_files_id: null,
+        },
+      ],
+      current_page: 1,
+      total_pages: 1,
+    } as never);
+    const tools = createDocumentTools(client);
+
+    const sysResult = await tools.find_missing_documents.handler({
+      start_date: "2026-02-01",
+      end_date: "2026-02-28",
+      entity_types: ["journal"],
+      include_system_journals: true,
+    });
+    expect(client.get).toHaveBeenCalledWith("/v1/journals", {
+      start_date: "2026-02-01",
+      end_date: "2026-02-28",
+      page: 1,
+    });
+    expect((parseToolJson(sysResult) as { missing: Array<{ id: number }> }).missing[0].id).toBe(
+      3100,
+    );
+
+    // Journal page limit reports journal_page_limit truncation instead of throwing
+    vi.mocked(client.get).mockResolvedValueOnce({
+      items: [],
+      current_page: 1,
+      total_pages: 5000,
+    } as never);
+    const truncResult = await tools.find_missing_documents.handler({
+      start_date: "2026-02-01",
+      end_date: "2026-02-28",
+      entity_types: ["journal"],
+    });
+    expect(parseToolJson(truncResult)).toMatchObject({
+      truncated: true,
+      truncation_reasons: ["journal_page_limit"],
+    });
+
+    // Non-truncation journal error is rethrown
+    vi.mocked(client.get).mockRejectedValueOnce(new Error("API 500"));
+    await expect(
+      tools.find_missing_documents.handler({
+        start_date: "2026-02-01",
+        end_date: "2026-02-28",
+        entity_types: ["journal"],
+      }),
+    ).rejects.toThrow(/API 500/);
+
+    // Detail GET error counts as unchecked with detail_fetch_error, and max_detail_fetches=0 skips GETs
+    vi.mocked(client.getAllPages).mockResolvedValue([
+      {
+        id: 701,
+        clients_id: 1,
+        create_date: "2026-02-10",
+        gross_price: 20,
+        cl_currencies_id: "EUR",
+        status: "CONFIRMED",
+        payment_status: "NOT_PAID",
+      },
+    ] as never);
+    vi.mocked(client.get).mockRejectedValueOnce(new Error("transient detail failure"));
+    const detailErrRes = await tools.find_missing_documents.handler({
+      start_date: "2026-02-01",
+      end_date: "2026-02-28",
+      entity_types: ["purchase_invoice"],
+    });
+    expect(parseToolJson(detailErrRes)).toMatchObject({
+      totals: { scanned: 1, with_document: 0, missing: 0, unchecked: 1 },
+      truncated: true,
+      truncation_reasons: ["detail_fetch_error"],
+    });
+
+    const zeroFetchRes = await tools.find_missing_documents.handler({
+      start_date: "2026-02-01",
+      end_date: "2026-02-28",
+      entity_types: ["purchase_invoice"],
+      max_detail_fetches: 0,
+    });
+    expect(parseToolJson(zeroFetchRes)).toMatchObject({
+      detail_fetches: 0,
+      totals: { scanned: 1, unchecked: 1 },
+      truncation_reasons: ["detail_fetch_limit"],
+    });
+  });
 });
 
 describe("detect_duplicate_purchase_invoice", () => {
@@ -656,7 +793,7 @@ describe("detect_duplicate_purchase_invoice", () => {
     expect(normalizeInvoiceNumber(null)).toBe("");
   });
 
-  it("matrix: exact match, different supplier excluded, date outside window excluded, VOID excluded", async () => {
+  it("matrix: exact match, same-number outside narrow window caught as likely, different supplier and VOID excluded", async () => {
     const client = createMockClient();
     vi.mocked(client.getAllPages).mockResolvedValue(fixture.duplicate_purchase_invoices as never);
     const tools = createDocumentTools(client);
@@ -669,8 +806,8 @@ describe("detect_duplicate_purchase_invoice", () => {
     });
 
     expect(client.getAllPages).toHaveBeenCalledWith("/v1/purchase_invoices", {
-      start_date: "2026-02-03",
-      end_date: "2026-02-17",
+      start_date: "2025-11-12",
+      end_date: "2026-05-11",
       clients_id: 501,
     });
 
@@ -689,13 +826,20 @@ describe("detect_duplicate_purchase_invoice", () => {
 
     expect(data.has_duplicates).toBe(true);
     expect(data.highest_level).toBe("exact");
-    expect(data.candidate_count).toBe(1);
+    expect(data.candidate_count).toBe(2);
     expect(data.candidates[0]).toMatchObject({
       id: 7001,
       level: "exact",
       reasons: ["same_supplier", "exact_invoice_number", "exact_amount", "exact_date"],
       amount_diff: 0,
       date_diff_days: 0,
+    });
+    expect(data.candidates[1]).toMatchObject({
+      id: 7003,
+      level: "likely",
+      reasons: ["same_supplier", "exact_invoice_number", "exact_amount", "outside_date_window"],
+      amount_diff: 0,
+      date_diff_days: 21,
     });
   });
 
@@ -777,14 +921,17 @@ describe("detect_duplicate_purchase_invoice", () => {
     expect(data.candidates).toEqual([]);
   });
 
-  it("matrix: date outside window returns no duplicates", async () => {
+  it("matrix: different-number outside date window returns no duplicates; same-number outside window still matches", async () => {
     const client = createMockClient();
     vi.mocked(client.getAllPages).mockResolvedValue([
-      fixture.duplicate_purchase_invoices[2],
+      {
+        ...fixture.duplicate_purchase_invoices[2],
+        number: "INV-2026/0001",
+      },
     ] as never);
     const tools = createDocumentTools(client);
 
-    const result = await tools.detect_duplicate_purchase_invoice.handler({
+    const diffNum = await tools.detect_duplicate_purchase_invoice.handler({
       clients_id: 501,
       invoice_number: "INV-2026/0042",
       gross_amount: 248.0,
@@ -792,9 +939,125 @@ describe("detect_duplicate_purchase_invoice", () => {
       date_window_days: 7,
     });
 
-    const data = parseToolJson(result) as { has_duplicates: boolean; candidates: unknown[] };
-    expect(data.has_duplicates).toBe(false);
-    expect(data.candidates).toEqual([]);
+    const diffData = parseToolJson(diffNum) as { has_duplicates: boolean; candidates: unknown[] };
+    expect(diffData.has_duplicates).toBe(false);
+    expect(diffData.candidates).toEqual([]);
+
+    // Same number outside date window with a very different amount -> possible
+    vi.mocked(client.getAllPages).mockResolvedValue([
+      {
+        ...fixture.duplicate_purchase_invoices[2],
+        gross_price: 999,
+      },
+    ] as never);
+    const sameNumDiffAmt = await tools.detect_duplicate_purchase_invoice.handler({
+      clients_id: 501,
+      invoice_number: "INV-2026/0042",
+      gross_amount: 248.0,
+      invoice_date: "2026-02-10",
+      date_window_days: 7,
+    });
+    expect(parseToolJson(sameNumDiffAmt)).toMatchObject({
+      has_duplicates: true,
+      highest_level: "possible",
+      candidates: [
+        expect.objectContaining({
+          id: 7003,
+          level: "possible",
+          reasons: ["same_supplier", "exact_invoice_number", "outside_date_window"],
+        }),
+      ],
+    });
+  });
+
+  it("handles unresolved supplier_reg_code early return, raw code field, and currency mismatch", async () => {
+    const client = createMockClient();
+    vi.mocked(client.getAllPages).mockImplementation(async (path: string) => {
+      if (path === "/v1/clients") {
+        return [
+          { id: 509, name: "Raw Code OÜ", code: "1234-5678", is_physical_entity: false },
+        ] as never;
+      }
+      return [
+        {
+          id: 9301,
+          number: "INV-FX-1",
+          clients_id: 509,
+          client_name: "Raw Code OÜ",
+          create_date: "2026-02-10",
+          gross_price: 100,
+          cl_currencies_id: "USD",
+          status: "CONFIRMED",
+          payment_status: "NOT_PAID",
+        },
+        {
+          id: 9302,
+          number: "INV-FX-OTHER",
+          clients_id: 509,
+          client_name: "Raw Code OÜ",
+          create_date: "2026-02-10",
+          gross_price: 100,
+          cl_currencies_id: "USD",
+          status: "CONFIRMED",
+          payment_status: "NOT_PAID",
+        },
+      ] as never;
+    });
+    const tools = createDocumentTools(client);
+
+    // Unresolved supplier_reg_code without supplier_name returns early without scanning purchase_invoices
+    const missingReg = await tools.detect_duplicate_purchase_invoice.handler({
+      supplier_reg_code: "99999999",
+      invoice_number: "INV-FX-1",
+      gross_amount: 100,
+      invoice_date: "2026-02-10",
+    });
+    expect(parseToolJson(missingReg)).toMatchObject({
+      has_duplicates: false,
+      checked_count: 0,
+      warnings: [expect.stringContaining("99999999")],
+    });
+    expect(client.getAllPages).toHaveBeenCalledTimes(1);
+
+    // Unresolved supplier_reg_code WITH supplier_name warns and still scans by supplier_name
+    const fallbackName = await tools.detect_duplicate_purchase_invoice.handler({
+      supplier_reg_code: "99999999",
+      supplier_name: "Raw Code OÜ",
+      invoice_number: "INV-FX-1",
+      gross_amount: 100,
+      invoice_date: "2026-02-10",
+      currency: "EUR",
+    });
+    const fbData = parseToolJson(fallbackName) as {
+      warnings: string[];
+      candidates: Array<{ id: number; level: string; reasons: string[] }>;
+    };
+    expect(fbData.warnings).toHaveLength(1);
+    // 9302 (same amount, different number, different currency USD vs EUR) is excluded;
+    // 9301 (same invoice number, different currency) stays as possible with different_currency reason.
+    expect(fbData.candidates).toEqual([
+      expect.objectContaining({
+        id: 9301,
+        level: "possible",
+        reasons: ["same_supplier", "exact_invoice_number", "different_currency", "exact_date"],
+      }),
+    ]);
+
+    // Hyphenated supplier_reg_code matches raw `code` field on client
+    const rawCodeMatch = await tools.detect_duplicate_purchase_invoice.handler({
+      supplier_reg_code: "1234 5678",
+      invoice_number: "INV-FX-1",
+      gross_amount: 100,
+      invoice_date: "2026-02-10",
+      currency: "USD",
+    });
+    expect(parseToolJson(rawCodeMatch)).toMatchObject({
+      highest_level: "exact",
+      candidates: [
+        expect.objectContaining({ id: 9301, level: "exact" }),
+        expect.objectContaining({ id: 9302, level: "likely" }),
+      ],
+    });
   });
 
   it("ranks exact > likely > possible and supports supplier_name and supplier_reg_code", async () => {

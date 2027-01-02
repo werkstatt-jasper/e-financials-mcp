@@ -11,6 +11,7 @@ import {
   DEFAULT_DATE_WINDOW_DAYS,
   detectDuplicatePurchaseInvoice,
   MAX_DATE_WINDOW_DAYS,
+  NUMBER_MATCH_WINDOW_DAYS,
 } from "../documents/duplicate-purchase-invoice.js";
 import {
   DEFAULT_MAX_DETAIL_FETCHES,
@@ -22,6 +23,7 @@ import {
 import type { ToolRecord } from "../server-setup.js";
 import {
   optionalBoolean,
+  optionalNonNegativeInt,
   optionalNumber,
   optionalPositiveInt,
   optionalString,
@@ -50,7 +52,8 @@ const findMissingDocumentsSchema = z
     end_date: ymdDateString,
     entity_types: z.array(entityTypeEnum).min(1).optional(),
     include_drafts: optionalBoolean,
-    max_detail_fetches: optionalPositiveInt.refine(
+    include_system_journals: optionalBoolean,
+    max_detail_fetches: optionalNonNegativeInt.refine(
       (v) => v === undefined || v <= MAX_ALLOWED_DETAIL_FETCHES,
       `Must be at most ${MAX_ALLOWED_DETAIL_FETCHES}`,
     ),
@@ -72,17 +75,15 @@ const detectDuplicatePurchaseInvoiceSchema = z
     invoice_number: z.string().trim().min(1),
     gross_amount: z.coerce.number().finite(),
     invoice_date: ymdDateString,
+    currency: optionalString,
     amount_tolerance: optionalNumber.refine(
       (v) => v === undefined || (Number.isFinite(v) && v >= 0),
       "Must be a non-negative number",
     ),
-    date_window_days: z.coerce
-      .number()
-      .int()
-      .min(0)
-      .max(MAX_DATE_WINDOW_DAYS)
-      .nullish()
-      .transform((v) => v ?? undefined),
+    date_window_days: optionalNonNegativeInt.refine(
+      (v) => v === undefined || v <= MAX_DATE_WINDOW_DAYS,
+      `Must be at most ${MAX_DATE_WINDOW_DAYS}`,
+    ),
   })
   .refine(
     (data) =>
@@ -208,7 +209,7 @@ export function createDocumentTools(client: EFinancialsClient): ToolRecord {
 
     find_missing_documents: {
       description:
-        "Audit accounting entries in a date range for missing source documents (Estonian RPS requires a source document for every accounting entry). Scans purchase invoices, sales invoices, journals, and bank transactions (or a filtered subset), using list file-ID fields directly and falling back to bounded per-item GETs only when list rows omit them. Returns counts, missing entry details, and truncation flags. Read-only. Existing per-entity file tools remain available.",
+        "Audit accounting entries in a date range for missing source documents (Estonian RPS requires a source document for every accounting entry). Scans purchase invoices, sales invoices, manual journal entries (operation_type=ENTRY by default to avoid double-counting auto-generated invoice/transaction journals), and bank transactions (or a filtered subset), using list file-ID fields directly and falling back to bounded per-item GETs only when list rows omit them. Returns counts, missing entry details, and truncation flags. Read-only.",
       inputSchema: {
         type: "object" as const,
         properties: {
@@ -234,9 +235,14 @@ export function createDocumentTools(client: EFinancialsClient): ToolRecord {
             description:
               "Include draft (PROJECT / unregistered) entries in addition to confirmed entries. Default: true. Voided and deleted entries are always skipped.",
           },
+          include_system_journals: {
+            type: "boolean",
+            description:
+              "Also scan auto-generated system journals (PURCHASE_INVOICE, SALE_INVOICE, TRANSACTION, etc.). Default: false (scans manual ENTRY journals only).",
+          },
           max_detail_fetches: {
             type: "number",
-            description: `Max per-item detail GETs when list items omit file-reference fields (default ${DEFAULT_MAX_DETAIL_FETCHES}, max ${MAX_ALLOWED_DETAIL_FETCHES}).`,
+            description: `Max per-item detail GETs when list items omit file-reference fields (default ${DEFAULT_MAX_DETAIL_FETCHES}, 0 to skip detail GETs, max ${MAX_ALLOWED_DETAIL_FETCHES}).`,
           },
           max_items: {
             type: "number",
@@ -253,8 +259,7 @@ export function createDocumentTools(client: EFinancialsClient): ToolRecord {
     },
 
     detect_duplicate_purchase_invoice: {
-      description:
-        "Check for potential duplicate purchase invoices before creating a new one, matching by supplier (clients_id, supplier_name, or supplier_reg_code), normalised invoice number (case/whitespace/separator-insensitive), gross amount (with tolerance), and invoice date (within a day window). Returns ranked match candidates with level (exact, likely, possible) and reasons. Read-only. Existing per-entity file tools remain available.",
+      description: `Check for potential duplicate purchase invoices before creating a new one, matching by supplier (clients_id, supplier_name, or supplier_reg_code), normalised invoice number (case/whitespace/separator-insensitive, checked across at least ±${NUMBER_MATCH_WINDOW_DAYS} days), gross amount (with tolerance and optional currency check), and invoice date (within a day window). Returns ranked match candidates with level (exact, likely, possible) and reasons. Read-only.`,
       inputSchema: {
         type: "object" as const,
         properties: {
@@ -286,13 +291,18 @@ export function createDocumentTools(client: EFinancialsClient): ToolRecord {
             type: "string",
             description: "Invoice date (YYYY-MM-DD).",
           },
+          currency: {
+            type: "string",
+            description:
+              "Optional 3-letter currency code (e.g. EUR, USD); prevents amount-only matches across different currencies.",
+          },
           amount_tolerance: {
             type: "number",
             description: `Max gross amount difference for a near-amount match (default ${DEFAULT_AMOUNT_TOLERANCE}; exact amount is <= 0.01).`,
           },
           date_window_days: {
             type: "number",
-            description: `Plus/minus days around invoice_date to search (default ${DEFAULT_DATE_WINDOW_DAYS}, max ${MAX_DATE_WINDOW_DAYS}).`,
+            description: `Plus/minus days around invoice_date for date/amount proximity matches (default ${DEFAULT_DATE_WINDOW_DAYS}, max ${MAX_DATE_WINDOW_DAYS}). Same-supplier invoice-number matches are still checked across ±${NUMBER_MATCH_WINDOW_DAYS} days.`,
           },
         },
         required: ["invoice_number", "gross_amount", "invoice_date"],

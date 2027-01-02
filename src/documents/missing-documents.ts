@@ -1,4 +1,8 @@
 import type { EFinancialsClient } from "../client.js";
+import {
+  fetchAllJournalListPages,
+  JournalListTruncatedError,
+} from "../financial-statements/load-journals.js";
 import { roundMoney } from "../money.js";
 import type { PurchaseInvoice, SalesInvoice } from "../types/invoice.js";
 import type { Journal } from "../types/journal.js";
@@ -9,6 +13,7 @@ export const DEFAULT_MAX_DETAIL_FETCHES = 50;
 export const MAX_ALLOWED_DETAIL_FETCHES = 200;
 export const DEFAULT_MAX_MISSING_ITEMS = 200;
 export const MAX_ALLOWED_MISSING_ITEMS = 1000;
+const DETAIL_FETCH_CONCURRENCY = 5;
 
 export interface MissingDocumentEntry {
   entity_type: DocumentEntityType;
@@ -33,6 +38,7 @@ export interface FindMissingDocumentsOptions {
   end_date: string;
   entity_types?: readonly DocumentEntityType[];
   include_drafts?: boolean;
+  include_system_journals?: boolean;
   max_detail_fetches?: number;
   max_items?: number;
 }
@@ -108,13 +114,19 @@ interface NormalizedCandidate {
   attached: boolean | undefined;
 }
 
+interface EntityCandidateList {
+  candidates: NormalizedCandidate[];
+  truncatedReason?: string;
+}
+
 async function listCandidatesForEntity(
   client: EFinancialsClient,
   entityType: DocumentEntityType,
   startDate: string,
   endDate: string,
   includeDrafts: boolean,
-): Promise<NormalizedCandidate[]> {
+  includeSystemJournals: boolean,
+): Promise<EntityCandidateList> {
   if (entityType === "purchase_invoice") {
     const rows = await client.getAllPages<PurchaseInvoice>("/v1/purchase_invoices", {
       start_date: startDate,
@@ -124,7 +136,7 @@ async function listCandidatesForEntity(
     for (const inv of rows) {
       if (inv.status === "VOID") continue;
       if (!includeDrafts && inv.status === "PROJECT") continue;
-      const date = inv.create_date ?? inv.journal_date ?? inv.invoice_date ?? null;
+      const date = inv.journal_date ?? inv.create_date ?? inv.invoice_date ?? null;
       if (!inDateRange(date, startDate, endDate)) continue;
       out.push({
         entry: {
@@ -144,7 +156,7 @@ async function listCandidatesForEntity(
         ),
       });
     }
-    return out;
+    return { candidates: out };
   }
 
   if (entityType === "sale_invoice") {
@@ -176,17 +188,29 @@ async function listCandidatesForEntity(
         ),
       });
     }
-    return out;
+    return { candidates: out };
   }
 
   if (entityType === "journal") {
-    const rows = await client.getAllPages<Journal>("/v1/journals", {
-      start_date: startDate,
-      end_date: endDate,
-    });
+    let rows: Journal[];
+    try {
+      rows = await fetchAllJournalListPages(client, {
+        start_date: startDate,
+        end_date: endDate,
+        ...(includeSystemJournals ? {} : { operation_type: "ENTRY" }),
+      });
+    } catch (err) {
+      if (err instanceof JournalListTruncatedError) {
+        return { candidates: [], truncatedReason: "journal_page_limit" };
+      }
+      throw err;
+    }
     const out: NormalizedCandidate[] = [];
     for (const j of rows) {
       if (j.is_deleted === true || j.id == null) continue;
+      if (!includeSystemJournals && j.operation_type != null && j.operation_type !== "ENTRY") {
+        continue;
+      }
       const status = j.registered === true ? "CONFIRMED" : "PROJECT";
       if (!includeDrafts && status === "PROJECT") continue;
       const date = j.effective_date;
@@ -206,7 +230,7 @@ async function listCandidatesForEntity(
         attached: checkAttachmentFromRecord("journal", j as unknown as Record<string, unknown>),
       });
     }
-    return out;
+    return { candidates: out };
   }
 
   // transaction
@@ -235,7 +259,37 @@ async function listCandidatesForEntity(
       attached: checkAttachmentFromRecord("transaction", tx as unknown as Record<string, unknown>),
     });
   }
-  return out;
+  return { candidates: out };
+}
+
+async function fetchDetailStatuses(
+  client: EFinancialsClient,
+  tasks: Array<{ entityType: DocumentEntityType; candidate: NormalizedCandidate }>,
+): Promise<Map<NormalizedCandidate, boolean | "error">> {
+  const outcomes = new Map<NormalizedCandidate, boolean | "error">();
+  let next = 0;
+
+  async function worker(): Promise<void> {
+    while (next < tasks.length) {
+      const task = tasks[next++];
+      try {
+        const detail = await client.get<Record<string, unknown>>(task.candidate.detailPath);
+        const detailAttached = checkAttachmentFromRecord(
+          task.entityType,
+          detail as unknown as Record<string, unknown>,
+        );
+        outcomes.set(task.candidate, detailAttached ?? false);
+      } catch {
+        outcomes.set(task.candidate, "error");
+      }
+    }
+  }
+
+  const workers = Array.from({ length: Math.min(DETAIL_FETCH_CONCURRENCY, tasks.length) }, () =>
+    worker(),
+  );
+  await Promise.all(workers);
+  return outcomes;
 }
 
 export async function findMissingDocuments(
@@ -246,6 +300,7 @@ export async function findMissingDocuments(
     ? [...new Set(options.entity_types)]
     : [...DOCUMENT_ENTITY_TYPES];
   const includeDrafts = options.include_drafts ?? true;
+  const includeSystemJournals = options.include_system_journals ?? false;
   const maxDetailFetches = Math.min(
     options.max_detail_fetches ?? DEFAULT_MAX_DETAIL_FETCHES,
     MAX_ALLOWED_DETAIL_FETCHES,
@@ -263,9 +318,29 @@ export async function findMissingDocuments(
         options.start_date,
         options.end_date,
         includeDrafts,
+        includeSystemJournals,
       ),
     ),
   );
+
+  const truncationReasons = new Set<string>();
+  const detailTasks: Array<{ entityType: DocumentEntityType; candidate: NormalizedCandidate }> = [];
+
+  for (let i = 0; i < entityTypes.length; i++) {
+    const entityType = entityTypes[i];
+    const list = listsByEntity[i];
+    if (list.truncatedReason) {
+      truncationReasons.add(list.truncatedReason);
+    }
+    for (const candidate of list.candidates) {
+      if (candidate.attached === undefined && detailTasks.length < maxDetailFetches) {
+        detailTasks.push({ entityType, candidate });
+      }
+    }
+  }
+
+  const detailOutcomes = await fetchDetailStatuses(client, detailTasks);
+  const detailFetches = detailTasks.length;
 
   const totals: EntityAuditCounts = {
     scanned: 0,
@@ -275,12 +350,10 @@ export async function findMissingDocuments(
   };
   const byEntityType: Partial<Record<DocumentEntityType, EntityAuditCounts>> = {};
   const allMissing: MissingDocumentEntry[] = [];
-  let detailFetches = 0;
-  const truncationReasons = new Set<string>();
 
   for (let i = 0; i < entityTypes.length; i++) {
     const entityType = entityTypes[i];
-    const candidates = listsByEntity[i];
+    const candidates = listsByEntity[i].candidates;
     const counts: EntityAuditCounts = {
       scanned: candidates.length,
       with_document: 0,
@@ -291,18 +364,18 @@ export async function findMissingDocuments(
     for (const candidate of candidates) {
       let attached = candidate.attached;
       if (attached === undefined) {
-        if (detailFetches >= maxDetailFetches) {
+        const outcome = detailOutcomes.get(candidate);
+        if (outcome === undefined) {
           counts.unchecked += 1;
           truncationReasons.add("detail_fetch_limit");
           continue;
         }
-        detailFetches += 1;
-        const detail = await client.get<Record<string, unknown>>(candidate.detailPath);
-        const detailAttached = checkAttachmentFromRecord(
-          entityType,
-          detail as unknown as Record<string, unknown>,
-        );
-        attached = detailAttached ?? false;
+        if (outcome === "error") {
+          counts.unchecked += 1;
+          truncationReasons.add("detail_fetch_error");
+          continue;
+        }
+        attached = outcome;
       }
 
       if (attached) {
