@@ -1,12 +1,11 @@
 import { z } from "zod";
 import type { EFinancialsClient } from "../client.js";
-import { resolveFileInput } from "../resolve-file-input.js";
 import {
-  type ApiFile,
-  JOURNAL_OPERATION_TYPES,
-  type Journal,
-  type Posting,
-} from "../types/journal.js";
+  attachEntityDocument,
+  deleteEntityDocument,
+  getEntityDocument,
+} from "../documents/document-user.js";
+import { JOURNAL_OPERATION_TYPES, type Journal, type Posting } from "../types/journal.js";
 import {
   creditDebitEnum,
   optionalNumber,
@@ -423,9 +422,7 @@ export function createJournalTools(client: EFinancialsClient) {
       },
       handler: async (params: unknown) => {
         const args = parseToolArgs(journalsIdSchema, params);
-        const response = await client.get<ApiFile>(
-          `/v1/journals/${args.journals_id}/document_user`,
-        );
+        const response = await getEntityDocument(client, "journal", args.journals_id);
         return {
           content: [
             {
@@ -462,29 +459,19 @@ export function createJournalTools(client: EFinancialsClient) {
       },
       handler: async (params: unknown) => {
         const args = parseToolArgs(uploadJournalFileSchema, params);
-        const { buffer, filename } = await resolveFileInput(args.file_path, {
-          filename: args.filename,
-        });
-        const base64Content = buffer.toString("base64");
-
-        const response = await client.put(`/v1/journals/${args.journals_id}/document_user`, {
-          name: filename,
-          contents: base64Content,
-        });
+        const { message, response } = await attachEntityDocument(
+          client,
+          "journal",
+          args.journals_id,
+          args.file_path,
+          { filename: args.filename },
+        );
 
         return {
           content: [
             {
               type: "text" as const,
-              text: JSON.stringify(
-                {
-                  success: true,
-                  message: `File "${filename}" uploaded to journal ${args.journals_id}`,
-                  response,
-                },
-                null,
-                2,
-              ),
+              text: JSON.stringify({ success: true, message, response }, null, 2),
             },
           ],
         };
@@ -505,7 +492,7 @@ export function createJournalTools(client: EFinancialsClient) {
       },
       handler: async (params: unknown) => {
         const args = parseToolArgs(journalsIdSchema, params);
-        const response = await client.delete(`/v1/journals/${args.journals_id}/document_user`);
+        const response = await deleteEntityDocument(client, "journal", args.journals_id);
         return {
           content: [
             {

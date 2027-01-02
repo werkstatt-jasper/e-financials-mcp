@@ -1,0 +1,244 @@
+{
+  "api_file": {
+    "name": "demo-receipt-2026.pdf",
+    "contents": "JVBERi0xLjQK"
+  },
+  "upload_put_ok": {
+    "ok": true
+  },
+  "delete_ok": {
+    "ok": true
+  },
+  "audit_purchase_invoices": [
+    {
+      "id": 1001,
+      "number": "PI-2026-001",
+      "clients_id": 501,
+      "client_name": "Demo Supplies OÜ",
+      "create_date": "2026-02-05",
+      "gross_price": 124,
+      "cl_currencies_id": "EUR",
+      "status": "CONFIRMED",
+      "payment_status": "NOT_PAID",
+      "base_document_files_id": 9001
+    },
+    {
+      "id": 1002,
+      "number": "PI-2026-002",
+      "clients_id": 502,
+      "client_name": "Example Cloud AS",
+      "create_date": "2026-02-12",
+      "gross_price": 49.99,
+      "cl_currencies_id": "EUR",
+      "status": "CONFIRMED",
+      "payment_status": "NOT_PAID",
+      "base_document_files_id": null
+    },
+    {
+      "id": 1003,
+      "number": "PI-2026-003",
+      "clients_id": 502,
+      "client_name": "Example Cloud AS",
+      "create_date": "2026-02-14",
+      "gross_price": 15,
+      "cl_currencies_id": "EUR",
+      "status": "PROJECT",
+      "payment_status": null,
+      "base_document_files_id": null
+    },
+    {
+      "id": 1004,
+      "number": "PI-2026-004",
+      "clients_id": 502,
+      "client_name": "Example Cloud AS",
+      "create_date": "2026-02-15",
+      "gross_price": 99,
+      "cl_currencies_id": "EUR",
+      "status": "VOID",
+      "payment_status": null,
+      "base_document_files_id": null
+    },
+    {
+      "id": 1005,
+      "number": "PI-2026-005",
+      "clients_id": 502,
+      "client_name": "Example Cloud AS",
+      "create_date": "2026-03-02",
+      "gross_price": 20,
+      "cl_currencies_id": "EUR",
+      "status": "CONFIRMED",
+      "payment_status": "NOT_PAID",
+      "base_document_files_id": null
+    }
+  ],
+  "audit_sale_invoices": [
+    {
+      "id": 2001,
+      "number": "SI-2026-010",
+      "clients_id": 601,
+      "client_name": "Sample Customer OÜ",
+      "journal_date": "2026-02-08",
+      "create_date": "2026-02-08",
+      "gross_price": 620,
+      "cl_currencies_id": "EUR",
+      "status": "CONFIRMED",
+      "payment_status": "PAID",
+      "base_document_files_id": null,
+      "files_id": 9101
+    },
+    {
+      "id": 2002,
+      "number": "SI-2026-011",
+      "clients_id": 602,
+      "client_name": "Test Buyer OÜ",
+      "journal_date": "2026-02-18",
+      "create_date": "2026-02-18",
+      "gross_price": 310,
+      "cl_currencies_id": "EUR",
+      "status": "PROJECT",
+      "payment_status": null,
+      "base_document_files_id": null,
+      "files_id": null
+    }
+  ],
+  "audit_journals": [
+    {
+      "id": 3001,
+      "number": 10,
+      "document_number": "DOC-10",
+      "effective_date": "2026-02-10",
+      "title": "Office rent accrual",
+      "cl_currencies_id": "EUR",
+      "registered": true,
+      "is_deleted": false,
+      "base_document_files_id": 9201,
+      "postings": [
+        {
+          "accounts_id": 4000,
+          "type": "D",
+          "amount": 500
+        },
+        {
+          "accounts_id": 2010,
+          "type": "C",
+          "amount": 500
+        }
+      ]
+    },
+    {
+      "id": 3002,
+      "number": 11,
+      "document_number": null,
+      "effective_date": "2026-02-20",
+      "title": "Manual adjustment",
+      "cl_currencies_id": "EUR",
+      "registered": true,
+      "is_deleted": false,
+      "base_document_files_id": null,
+      "postings": [
+        {
+          "accounts_id": 4100,
+          "type": "D",
+          "amount": 75.5
+        },
+        {
+          "accounts_id": 4100,
+          "type": "D",
+          "amount": 10,
+          "is_deleted": true
+        },
+        {
+          "accounts_id": 2010,
+          "type": "C",
+          "amount": 75.5
+        }
+      ]
+    }
+  ],
+  "audit_transactions": [
+    {
+      "id": 4001,
+      "date": "2026-02-11",
+      "amount": 124,
+      "cl_currencies_id": "EUR",
+      "type": "D",
+      "status": "CONFIRMED",
+      "bank_account_name": "Demo Supplies OÜ",
+      "ref_number": "REF-4001",
+      "uploaded_files_id": 9301,
+      "transactions_files_id": null
+    },
+    {
+      "id": 4002,
+      "date": "2026-02-22",
+      "amount": 33.25,
+      "cl_currencies_id": "EUR",
+      "type": "D",
+      "status": "CONFIRMED",
+      "bank_account_name": "Placeholder Telecom OÜ",
+      "description": "Monthly internet fee",
+      "uploaded_files_id": null,
+      "transactions_files_id": null
+    }
+  ],
+  "duplicate_clients": [
+    {
+      "id": 501,
+      "name": "Demo Supplies OÜ",
+      "reg_code": "12345678",
+      "is_physical_entity": false
+    },
+    {
+      "id": 502,
+      "name": "Other Vendor AS",
+      "reg_code": "87654321",
+      "is_physical_entity": false
+    }
+  ],
+  "duplicate_purchase_invoices": [
+    {
+      "id": 7001,
+      "number": "INV-2026/0042",
+      "clients_id": 501,
+      "client_name": "Demo Supplies OÜ",
+      "create_date": "2026-02-10",
+      "gross_price": 248,
+      "cl_currencies_id": "EUR",
+      "status": "CONFIRMED",
+      "payment_status": "NOT_PAID"
+    },
+    {
+      "id": 7002,
+      "number": "INV-2026/0042",
+      "clients_id": 502,
+      "client_name": "Other Vendor AS",
+      "create_date": "2026-02-10",
+      "gross_price": 248,
+      "cl_currencies_id": "EUR",
+      "status": "CONFIRMED",
+      "payment_status": "NOT_PAID"
+    },
+    {
+      "id": 7003,
+      "number": "INV-2026/0042",
+      "clients_id": 501,
+      "client_name": "Demo Supplies OÜ",
+      "create_date": "2026-01-20",
+      "gross_price": 248,
+      "cl_currencies_id": "EUR",
+      "status": "CONFIRMED",
+      "payment_status": "PAID"
+    },
+    {
+      "id": 7004,
+      "number": "INV-2026/0099",
+      "clients_id": 501,
+      "client_name": "Demo Supplies OÜ",
+      "create_date": "2026-02-10",
+      "gross_price": 248,
+      "cl_currencies_id": "EUR",
+      "status": "VOID",
+      "payment_status": null
+    }
+  ]
+}

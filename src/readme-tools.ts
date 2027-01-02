@@ -7,6 +7,7 @@ import { createBankReconciliationTools } from "./tools/bank-reconciliation.js";
 import { createCamt053Tools } from "./tools/camt053.js";
 import { createClassifyBankTools } from "./tools/classify-bank.js";
 import { createClientTools } from "./tools/clients.js";
+import { createDocumentTools } from "./tools/documents.js";
 import { createFinancialStatementTools } from "./tools/financial-statements.js";
 import { createInvoiceSettingsTools } from "./tools/invoiceSettings.js";
 import { createInvoiceTools } from "./tools/invoices.js";
@@ -60,6 +61,7 @@ export function readmeToolGroups(): ToolGroup[] {
         ...createWiseImportTools(client),
       },
     },
+    { title: "Documents and audit", tools: createDocumentTools(client) },
   ];
 }
 
